@@ -133,3 +133,24 @@ func (d *DB) FindUser(ctx context.Context, email string) (domain.User, error) {
 	u.Role = domain.Role(role)
 	return u, mapErr(err)
 }
+
+func (d *DB) GetCultivation(ctx context.Context, tenant, gardenID, bedID string) (c domain.Cultivation, err error) {
+	err = d.asTenant(ctx, tenant, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT bed_id, garden_id, crop, stage, stage_progress, planted_on, area_m2, flow_lpm, lat, lon, elevation_m, moisture_threshold_pct
+			FROM garden.bed_cultivation WHERE garden_id = $1 AND bed_id = $2`, gardenID, bedID).
+			Scan(&c.BedID, &c.GardenID, &c.Crop, &c.Stage, &c.StageProgress, &c.PlantedOn, &c.AreaM2, &c.FlowLpm, &c.Lat, &c.Lon, &c.ElevationM, &c.MoistureThresholdPct)
+	})
+	return c, mapErr(err)
+}
+
+func (d *DB) SaveCultivation(ctx context.Context, tenant string, c domain.Cultivation) error {
+	return mapErr(d.asTenant(ctx, tenant, func(tx pgx.Tx) error {
+		_, e := tx.Exec(ctx, `INSERT INTO garden.bed_cultivation (tenant_id, garden_id, bed_id, crop, stage, stage_progress, planted_on, area_m2, flow_lpm, lat, lon, elevation_m, moisture_threshold_pct)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
+			ON CONFLICT (tenant_id, garden_id, bed_id) DO UPDATE SET crop = EXCLUDED.crop, stage = EXCLUDED.stage, stage_progress = EXCLUDED.stage_progress,
+				planted_on = EXCLUDED.planted_on, area_m2 = EXCLUDED.area_m2, flow_lpm = EXCLUDED.flow_lpm, lat = EXCLUDED.lat, lon = EXCLUDED.lon,
+				elevation_m = EXCLUDED.elevation_m, moisture_threshold_pct = EXCLUDED.moisture_threshold_pct, updated_at = now()`,
+			tenant, c.GardenID, c.BedID, c.Crop, c.Stage, c.StageProgress, c.PlantedOn, c.AreaM2, c.FlowLpm, c.Lat, c.Lon, c.ElevationM, c.MoistureThresholdPct)
+		return e
+	}))
+}

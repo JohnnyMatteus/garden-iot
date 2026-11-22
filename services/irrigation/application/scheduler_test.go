@@ -37,7 +37,7 @@ func scheduler(t *testing.T, climate application.ClimateSource, sensors applicat
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	return &application.Scheduler{
 		Planner: planner(nil, sk), Saga: saga, Sensors: fakeSensors{sensors}, Climate: climate,
-		Beds: []application.Bed{bed}, Clock: saga.Clock, Log: log, DefaultWindMS: 2,
+		Beds: application.StaticBeds{bed}, Clock: saga.Clock, Log: log, DefaultWindMS: 2,
 	}, node, sk
 }
 
@@ -87,4 +87,17 @@ func TestTickRunsSagaAndCreditsIrrigation(t *testing.T) {
 	s.CloseDay(context.Background(), now)
 	after, _ := s.Balance("b1")
 	assert.Less(t, after.DepletionMM, before.DepletionMM)
+}
+
+type flakyBeds struct {
+	beds []application.Bed
+	err  error
+}
+
+func (f *flakyBeds) List(context.Context) ([]application.Bed, error) { return f.beds, f.err }
+
+// Cadastro indisponível: nada é avaliado nem comandado (falha fechada), em vez de usar a lista antiga.
+func TestTickDoesNothingWhenBedRegistryIsDown(t *testing.T) {
+	s := &application.Scheduler{Beds: &flakyBeds{err: errors.New("banco fora")}, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	s.Tick(context.Background()) // Sensors, Planner e Saga são nil: qualquer uso derrubaria o teste
 }

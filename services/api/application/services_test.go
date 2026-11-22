@@ -201,3 +201,15 @@ func TestApplyCommandResponse(t *testing.T) {
 		t.Fatalf("statuses = %v", e.cmds.statuses)
 	}
 }
+
+func TestSaveCultivationRequiresOwnerAndValidInput(t *testing.T) {
+	s := &application.Service{}
+	c := domain.Cultivation{Crop: "tomato", Stage: "mid", AreaM2: 2, FlowLpm: 4, MoistureThresholdPct: 35}
+	if err := s.SaveCultivation(context.Background(), domain.Principal{TenantID: "demo", Role: domain.RoleOperator}, c); !errors.Is(err, domain.ErrForbidden) {
+		t.Fatalf("operador não edita cultivo: %v", err)
+	}
+	c.Crop = "banana"
+	if err := s.SaveCultivation(context.Background(), domain.Principal{TenantID: "demo", Role: domain.RoleOwner}, c); !errors.Is(err, domain.ErrInvalidInput) {
+		t.Fatalf("cultura inválida deveria dar 422: %v", err)
+	}
+}

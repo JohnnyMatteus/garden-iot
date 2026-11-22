@@ -23,7 +23,7 @@ type Config struct {
 	TLSKey       string        `env:"IRRIGATION_TLS_KEY"`
 	TLSCA        string        `env:"IRRIGATION_TLS_CA"`
 	DatabaseURL  string        `env:"IRRIGATION_DATABASE_URL,required"`
-	BedsFile     string        `env:"IRRIGATION_BEDS_FILE,required"`
+	BedsFile     string        `env:"IRRIGATION_BEDS_FILE"`
 	Interval     time.Duration `env:"IRRIGATION_TICK_INTERVAL" envDefault:"5m"`
 	MaxDuration  time.Duration `env:"IRRIGATION_MAX_DURATION" envDefault:"30m"`
 	DefaultWind  float64       `env:"IRRIGATION_DEFAULT_WIND_MS" envDefault:"2"`

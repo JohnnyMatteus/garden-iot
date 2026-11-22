@@ -314,3 +314,42 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		"tenant": sess.Principal.TenantID, "role": string(sess.Principal.Role), "subject": sess.Principal.Subject,
 	})
 }
+
+type cultivationBody struct {
+	Crop                 string     `json:"crop"`
+	Stage                string     `json:"stage"`
+	StageProgress        float64    `json:"stageProgress"`
+	PlantedOn            *time.Time `json:"plantedOn"`
+	AreaM2               float64    `json:"areaM2"`
+	FlowLpm              float64    `json:"flowLpm"`
+	Lat                  float64    `json:"lat"`
+	Lon                  float64    `json:"lon"`
+	ElevationM           float64    `json:"elevationM"`
+	MoistureThresholdPct float64    `json:"moistureThresholdPct"`
+}
+
+func (s *Server) getCultivation(w http.ResponseWriter, r *http.Request) {
+	c, err := s.Svc.Catalog.GetCultivation(r.Context(), principal(r).TenantID, chi.URLParam(r, "gardenId"), chi.URLParam(r, "bedId"))
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	ok(w, cultivationBody{Crop: c.Crop, Stage: c.Stage, StageProgress: c.StageProgress, PlantedOn: c.PlantedOn, AreaM2: c.AreaM2,
+		FlowLpm: c.FlowLpm, Lat: c.Lat, Lon: c.Lon, ElevationM: c.ElevationM, MoistureThresholdPct: c.MoistureThresholdPct})
+}
+
+func (s *Server) putCultivation(w http.ResponseWriter, r *http.Request) {
+	var in cultivationBody
+	if err := decode(r, &in); err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	c := domain.Cultivation{GardenID: chi.URLParam(r, "gardenId"), BedID: chi.URLParam(r, "bedId"), Crop: in.Crop, Stage: in.Stage,
+		StageProgress: in.StageProgress, PlantedOn: in.PlantedOn, AreaM2: in.AreaM2, FlowLpm: in.FlowLpm, Lat: in.Lat, Lon: in.Lon,
+		ElevationM: in.ElevationM, MoistureThresholdPct: in.MoistureThresholdPct}
+	if err := s.Svc.SaveCultivation(r.Context(), principal(r), c); err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}

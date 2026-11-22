@@ -54,7 +54,7 @@ func (r *Reader) latest(ctx context.Context, bed application.Bed, kind string, s
 	var l latest
 	err := r.pool.QueryRow(ctx, `SELECT value, read_at, quality FROM telemetry.reading
 		WHERE tenant_id=$1 AND garden_id=$2 AND node_id=$3 AND kind=$4 AND read_at > $5
-		ORDER BY read_at DESC LIMIT 1`, bed.Ref.Tenant, bed.Ref.Garden, bed.Ref.Node, kind, since).
+		ORDER BY read_at DESC LIMIT 1`, bed.Ref.Tenant, bed.Ref.Garden, bed.ReadingNode(), kind, since).
 		Scan(&l.value, &l.readAt, &l.quality)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
@@ -98,7 +98,7 @@ func (r *Reader) stuck(ctx context.Context, bed application.Bed, now time.Time) 
 	var sd *float64
 	err := r.pool.QueryRow(ctx, `SELECT count(*), stddev_pop(value) FROM telemetry.reading
 		WHERE tenant_id=$1 AND garden_id=$2 AND node_id=$3 AND kind=$4 AND read_at > $5`,
-		bed.Ref.Tenant, bed.Ref.Garden, bed.Ref.Node, quantity.SoilMoisture, now.Add(-stuckWindow)).Scan(&n, &sd)
+		bed.Ref.Tenant, bed.Ref.Garden, bed.ReadingNode(), quantity.SoilMoisture, now.Add(-stuckWindow)).Scan(&n, &sd)
 	return err == nil && n >= stuckMinSamples && sd != nil && *sd == 0, err
 }
 
@@ -113,7 +113,7 @@ func (r *Reader) dayStats(ctx context.Context, bed application.Bed, kind string,
 	var mn, mx, av *float64
 	err := r.pool.QueryRow(ctx, `SELECT count(*), min(value), max(value), avg(value) FROM telemetry.reading
 		WHERE tenant_id=$1 AND garden_id=$2 AND node_id=$3 AND kind=$4 AND quality <> 'suspect'
-		AND read_at >= $5 AND read_at < $6`, bed.Ref.Tenant, bed.Ref.Garden, bed.Ref.Node, kind, from, to).
+		AND read_at >= $5 AND read_at < $6`, bed.Ref.Tenant, bed.Ref.Garden, bed.ReadingNode(), kind, from, to).
 		Scan(&s.n, &mn, &mx, &av)
 	if err != nil || s.n == 0 {
 		return s, err

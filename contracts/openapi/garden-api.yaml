@@ -116,6 +116,33 @@ paths:
         "403": { $ref: "#/components/responses/Problem" }
         "404": { $ref: "#/components/responses/Problem" }
         "422": { $ref: "#/components/responses/Problem" }
+  /v1/gardens/{gardenId}/beds/{bedId}/cultivation:
+    parameters:
+      - { $ref: "#/components/parameters/GardenId" }
+      - { name: bedId, in: path, required: true, schema: { type: string, pattern: "^[a-z0-9-]{1,32}$" } }
+    get:
+      tags: [catalog]
+      summary: Contexto de cultivo do canteiro (cultura, estágio, vazão, coordenadas)
+      responses:
+        "200":
+          description: cultivo
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Cultivation" }
+        "404": { $ref: "#/components/responses/Problem" }
+    put:
+      tags: [catalog]
+      summary: Grava o cultivo (papel owner); a irrigação lê este cadastro
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/Cultivation" }
+      responses:
+        "204": { description: gravado }
+        "403": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
   /v1/gardens/{gardenId}/nodes:
     get:
       tags: [catalog]
@@ -365,6 +392,20 @@ components:
                 properties:
                   rule: { type: string, enum: [role, node_kind, max_duration, frost, wind, reservoir, open_command] }
                   reason: { type: string }
+    Cultivation:
+      type: object
+      required: [crop, stage, stageProgress, areaM2, flowLpm, lat, lon, moistureThresholdPct]
+      properties:
+        crop: { type: string, enum: [tomato, lettuce, carrot, pepper] }
+        stage: { type: string, enum: [initial, development, mid, late] }
+        stageProgress: { type: number, minimum: 0, maximum: 1 }
+        plantedOn: { type: string, format: date-time, nullable: true }
+        areaM2: { type: number, exclusiveMinimum: true, minimum: 0 }
+        flowLpm: { type: number, exclusiveMinimum: true, minimum: 0 }
+        lat: { type: number, minimum: -90, maximum: 90 }
+        lon: { type: number, minimum: -180, maximum: 180 }
+        elevationM: { type: number }
+        moistureThresholdPct: { type: number, minimum: 0, maximum: 100 }
     LoginInput:
       type: object
       required: [email, password]

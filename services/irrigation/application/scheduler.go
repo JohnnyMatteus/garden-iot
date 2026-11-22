@@ -16,7 +16,7 @@ type Scheduler struct {
 	Saga    *Saga
 	Sensors SensorSource
 	Climate ClimateSource
-	Beds    []Bed
+	Beds    BedSource
 	Clock   Clock
 	Log     *slog.Logger
 	// DefaultWindMS é usado quando o nó não mede vento (firmware v1): subestima ET₀ em dia ventoso.
@@ -59,7 +59,12 @@ func (s *Scheduler) Balance(bedID string) (agronomy.Balance, bool) {
 // CloseDay fecha o dia: ET₀ do clima medido, ETc pelo Kc do estágio e déficit do canteiro.
 // Dia sem dados suficientes mantém o déficit (e registra), em vez de inventar clima.
 func (s *Scheduler) CloseDay(ctx context.Context, day time.Time) {
-	for _, bed := range s.Beds {
+	beds, err := s.Beds.List(ctx)
+	if err != nil {
+		s.Log.Error("cadastro de canteiros indisponível, dia não fechado", "err", err)
+		return
+	}
+	for _, bed := range beds {
 		st := s.bedState(bed)
 		w, err := s.Climate.Day(ctx, bed, day)
 		if err != nil {
@@ -90,7 +95,12 @@ func (s *Scheduler) CloseDay(ctx context.Context, day time.Time) {
 
 // Tick avalia todos os canteiros e executa as regas aprovadas, uma de cada vez por canteiro.
 func (s *Scheduler) Tick(ctx context.Context) {
-	for _, bed := range s.Beds {
+	beds, err := s.Beds.List(ctx)
+	if err != nil {
+		s.Log.Error("cadastro de canteiros indisponível, nenhuma rega avaliada", "err", err)
+		return
+	}
+	for _, bed := range beds {
 		if err := s.tickBed(ctx, bed); err != nil {
 			s.Log.Error("falha ao processar canteiro", "bed", bed.ID, "err", err)
 		}

@@ -45,6 +45,8 @@ func (s *Server) Handler() http.Handler {
 			r.Get("/beds", s.listBeds)
 			r.Get("/beds/{bedId}/decisions", s.bedDecisions)
 			r.Post("/beds", s.createBed)
+			r.Get("/beds/{bedId}/cultivation", s.getCultivation)
+			r.Put("/beds/{bedId}/cultivation", s.putCultivation)
 			r.Get("/nodes", s.listNodes)
 			r.Post("/nodes", s.createNode)
 			r.Get("/nodes/{nodeId}/readings", s.readings)

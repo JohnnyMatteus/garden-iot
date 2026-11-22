@@ -63,6 +63,17 @@ func (s *Service) CreateNode(ctx context.Context, p domain.Principal, n domain.N
 	return s.Catalog.CreateNode(ctx, p.TenantID, n)
 }
 
+// SaveCultivation grava o que está plantado no canteiro (papel owner). A irrigação lê este cadastro.
+func (s *Service) SaveCultivation(ctx context.Context, p domain.Principal, c domain.Cultivation) error {
+	if err := requireOwner(p); err != nil {
+		return err
+	}
+	if err := c.Validate(); err != nil {
+		return err
+	}
+	return s.Catalog.SaveCultivation(ctx, p.TenantID, c)
+}
+
 // History valida o intervalo e limita o tamanho da consulta.
 func (s *Service) History(ctx context.Context, p domain.Principal, q ReadingQuery) ([]domain.Reading, error) {
 	if q.Limit <= 0 {

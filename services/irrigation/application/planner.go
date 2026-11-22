@@ -13,8 +13,10 @@ import (
 
 // Bed é um canteiro irrigável: cultura, solo, geometria e o nó atuador que o serve.
 type Bed struct {
-	ID             string
-	Ref            NodeRef
+	ID  string
+	Ref NodeRef // nó atuador (comanda a válvula)
+	// SensorNode é o nó que mede o canteiro; vazio quando o mesmo nó atua e mede (cadastro em arquivo).
+	SensorNode     string
 	Crop           agronomy.Crop
 	Soil           agronomy.Soil
 	Stage          agronomy.Stage
@@ -27,6 +29,24 @@ type Bed struct {
 	// MoistureThresholdPct é o limite calibrado do sensor: abaixo dele, rega.
 	MoistureThresholdPct float64
 }
+
+// ReadingNode é o nó de onde saem as leituras do canteiro.
+func (b Bed) ReadingNode() string {
+	if b.SensorNode != "" {
+		return b.SensorNode
+	}
+	return b.Ref.Node
+}
+
+// BedSource entrega os canteiros irrigáveis (contexto Cultivo). Lista vazia ou erro = nada é irrigado.
+type BedSource interface {
+	List(ctx context.Context) ([]Bed, error)
+}
+
+// StaticBeds é um BedSource fixo, usado pelo cadastro em arquivo e nos testes.
+type StaticBeds []Bed
+
+func (s StaticBeds) List(context.Context) ([]Bed, error) { return s, nil }
 
 // Sensors é o retrato dos sensores no instante da decisão. SoilHealthy é falso quando a leitura
 // está ausente, velha ou anômala (travada, fora de faixa); aí o modelo assume (ADR 0005).

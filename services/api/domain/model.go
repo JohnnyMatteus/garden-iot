@@ -71,6 +71,45 @@ type Bed struct {
 	Irrigation IrrigationType
 }
 
+// Cultivation é o contexto Cultivo de um canteiro: o que está plantado e os parâmetros da irrigação.
+type Cultivation struct {
+	BedID                string
+	GardenID             string
+	Crop                 string
+	Stage                string
+	StageProgress        float64
+	PlantedOn            *time.Time
+	AreaM2               float64
+	FlowLpm              float64
+	Lat, Lon             float64
+	ElevationM           float64
+	MoistureThresholdPct float64
+}
+
+var (
+	cultivationCrops  = map[string]bool{"tomato": true, "lettuce": true, "carrot": true, "pepper": true}
+	cultivationStages = map[string]bool{"initial": true, "development": true, "mid": true, "late": true}
+)
+
+// Validate espelha as restrições da tabela, para o erro chegar como 422 e não como falha do banco.
+func (c Cultivation) Validate() error {
+	switch {
+	case !cultivationCrops[c.Crop]:
+		return errors.Join(ErrInvalidInput, errors.New("cultura desconhecida"))
+	case !cultivationStages[c.Stage]:
+		return errors.Join(ErrInvalidInput, errors.New("estágio desconhecido"))
+	case c.StageProgress < 0 || c.StageProgress > 1:
+		return errors.Join(ErrInvalidInput, errors.New("stageProgress fora de 0..1"))
+	case c.AreaM2 <= 0 || c.FlowLpm <= 0:
+		return errors.Join(ErrInvalidInput, errors.New("área e vazão precisam ser positivas"))
+	case c.Lat < -90 || c.Lat > 90 || c.Lon < -180 || c.Lon > 180:
+		return errors.Join(ErrInvalidInput, errors.New("coordenadas fora da faixa"))
+	case c.MoistureThresholdPct < 0 || c.MoistureThresholdPct > 100:
+		return errors.Join(ErrInvalidInput, errors.New("limite de umidade fora de 0..100"))
+	}
+	return nil
+}
+
 type NodeKind string
 
 const (

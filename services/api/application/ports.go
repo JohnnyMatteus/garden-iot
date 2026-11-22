@@ -20,6 +20,8 @@ type Catalog interface {
 	ListNodes(ctx context.Context, tenant, gardenID string) ([]domain.Node, error)
 	GetNode(ctx context.Context, tenant, gardenID, nodeID string) (domain.Node, error)
 	CreateNode(ctx context.Context, tenant string, n domain.Node) (domain.Node, error)
+	GetCultivation(ctx context.Context, tenant, gardenID, bedID string) (domain.Cultivation, error)
+	SaveCultivation(ctx context.Context, tenant string, c domain.Cultivation) error
 }
 
 type ReadingQuery struct {

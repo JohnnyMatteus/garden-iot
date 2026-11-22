@@ -50,10 +50,6 @@ func run() error {
 	_ = lvl.UnmarshalText([]byte(cfg.LogLevel))
 	log := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: &lvl}))
 
-	beds, err := config.LoadBeds(cfg.BedsFile)
-	if err != nil {
-		return err
-	}
 	tlsCfg, err := cfg.TLSConfig()
 	if err != nil {
 		return err
@@ -78,6 +74,17 @@ func run() error {
 	}
 	defer reader.Close()
 
+	// Sem IRRIGATION_BEDS_FILE, o cadastro vem do banco (contexto Cultivo, editado pela API).
+	var bedSource application.BedSource = timescale.Beds{R: reader, Log: log}
+	nBeds := -1
+	if cfg.BedsFile != "" {
+		fileBeds, err := config.LoadBeds(cfg.BedsFile)
+		if err != nil {
+			return err
+		}
+		bedSource, nBeds = application.StaticBeds(fileBeds), len(fileBeds)
+	}
+
 	var weather application.WeatherProvider
 	if !cfg.WeatherOff {
 		weather = openmeteo.NewClient()
@@ -92,7 +99,7 @@ func run() error {
 		Planner: &application.Planner{Weather: weather, Alerts: sink, Limits: limits, Horizon: 12 * time.Hour,
 			MaxDuration: cfg.MaxDuration, Log: log},
 		Saga:    &application.Saga{Actuator: bus, Twin: bus, Alerts: sink, Journal: sink, Clock: clock, Cfg: sagaCfg},
-		Sensors: reader, Climate: reader, Beds: beds, Clock: clock, Log: log, DefaultWindMS: cfg.DefaultWind,
+		Sensors: reader, Climate: reader, Beds: bedSource, Clock: clock, Log: log, DefaultWindMS: cfg.DefaultWind,
 	}
 
 	mux := http.NewServeMux()
@@ -109,7 +116,7 @@ func run() error {
 		_ = srv.Shutdown(sctx)
 	}()
 
-	log.Info("irrigação iniciada", "beds", len(beds), "interval", cfg.Interval)
+	log.Info("irrigação iniciada", "beds_from_file", nBeds, "interval", cfg.Interval)
 	sched.Run(ctx, cfg.Interval)
 	return nil
 }

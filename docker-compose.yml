@@ -330,7 +330,7 @@ services:
       - /etc/nginx/conf.d:uid=101,gid=101,mode=0755
     networks: [garden]
 
-  # Opt-in (profile irrigation): comanda válvulas dos canteiros em infra/irrigation/beds.example.json.
+  # Opt-in (profile irrigation): comanda as válvulas dos canteiros cadastrados no contexto Cultivo (banco, editado pela API).
   irrigation:
     <<: *hardening
     build:
@@ -349,10 +349,8 @@ services:
       IRRIGATION_TLS_CERT: /pki/irrigation.pem
       IRRIGATION_TLS_KEY: /pki/irrigation.key
       IRRIGATION_DATABASE_URL: postgres://svc_grafana:${TELEMETRY_OPS_PASSWORD:-dev-only-change-me}@timescaledb:5432/${POSTGRES_DB:-garden}
-      IRRIGATION_BEDS_FILE: /config/beds.json
     volumes:
       - ${PKI_OUT_DIR:-./infra/pki/out}:/pki:ro
-      - ./infra/irrigation/beds.example.json:/config/beds.json:ro
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://localhost:9104/healthz"]
       interval: 10s

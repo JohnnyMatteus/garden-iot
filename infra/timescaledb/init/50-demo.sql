@@ -15,3 +15,7 @@ INSERT INTO garden.node_state (tenant_id, garden_id, node_id) VALUES ('demo', 'h
 CREATE EXTENSION IF NOT EXISTS pgcrypto;
 INSERT INTO garden.app_user (email, tenant_id, role, password_hash)
 VALUES ('dono@demo.garden', 'demo', 'owner', crypt('dev-only-change-me', gen_salt('bf', 10)));
+
+INSERT INTO garden.bed_cultivation (tenant_id, garden_id, bed_id, crop, stage, stage_progress, area_m2, flow_lpm, lat, lon, elevation_m, moisture_threshold_pct) VALUES
+    ('demo', 'horta-1', 'canteiro-1', 'lettuce', 'mid', 0, 2, 4, -23.55, -46.63, 760, 35),
+    ('demo', 'horta-1', 'canteiro-2', 'tomato', 'development', 0.4, 3, 4, -23.55, -46.63, 760, 30);
