@@ -1,0 +1,312 @@
+# Manifests de produção do garden-iot (kustomize). NÃO aplicados: nenhum deploy foi feito e nada aqui foi validado
+# contra um cluster (sem kubectl/kustomize nesta máquina). Segredos e certificados não estão no repositório: ver
+# deploy/k8s/README.md. Imagens são placeholders (REGISTRY/...:TAG) a trocar pelo `images:` do kustomization.
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: garden-iot
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: api
+  labels: {app.kubernetes.io/name: api, app.kubernetes.io/part-of: garden-iot}
+spec:
+  replicas: 2
+  selector:
+    matchLabels: {app.kubernetes.io/name: api}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: api, app.kubernetes.io/part-of: garden-iot}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: api
+          image: REGISTRY/garden-api:TAG
+          ports: [{name: http, containerPort: 8090}]
+          env:
+            - {name: API_DATABASE_URL, valueFrom: {secretKeyRef: {name: garden-api, key: database-url}}}
+            - {name: API_JWT_SECRET, valueFrom: {secretKeyRef: {name: garden-api, key: jwt-secret}}}
+            - {name: API_JWT_ISSUER, value: "garden-api"}
+            - {name: API_ADDR, value: ":8090"}
+            - {name: API_MQTT_URL, value: "tls://emqx:8883"}
+            - {name: API_MQTT_SERVER_NAME, value: "emqx"}
+            - {name: API_PKI_DIR, value: "/pki"}
+            - {name: ANTHROPIC_API_KEY, valueFrom: {secretKeyRef: {name: garden-api, key: anthropic-api-key, optional: true}}}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          readinessProbe: {httpGet: {path: /healthz, port: http}, periodSeconds: 10}
+          livenessProbe: {httpGet: {path: /healthz, port: http}, periodSeconds: 20, failureThreshold: 6}
+          resources:
+            requests: {cpu: 50m, memory: 128Mi}
+            limits: {cpu: 500m, memory: 128Mi}
+          volumeMounts:
+            - {name: pki, mountPath: /pki, readOnly: true}
+      volumes:
+        - name: pki
+          secret: {secretName: garden-api-mtls, defaultMode: 0440}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: api
+  labels: {app.kubernetes.io/name: api}
+spec:
+  selector: {app.kubernetes.io/name: api}
+  ports: [{name: http, port: 8090, targetPort: http}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: bridge
+  labels: {app.kubernetes.io/name: bridge, app.kubernetes.io/part-of: garden-iot}
+spec:
+  replicas: 1
+  # Uma única bridge por client id (ADR 0013): Recreate evita duas ao mesmo tempo durante a atualização.
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app.kubernetes.io/name: bridge}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: bridge, app.kubernetes.io/part-of: garden-iot}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: bridge
+          image: REGISTRY/garden-bridge:TAG
+          ports: [{name: http, containerPort: 9102}]
+          env:
+            - {name: BRIDGE_MQTT_URL, value: "tls://emqx:8883"}
+            - {name: BRIDGE_MQTT_CLIENT_ID, value: "bridge"}
+            - {name: BRIDGE_MQTT_SESSION_EXPIRY, value: "168h"}
+            - {name: BRIDGE_TLS_CA, value: "/pki/ca.pem"}
+            - {name: BRIDGE_TLS_CERT, value: "/pki/tls.crt"}
+            - {name: BRIDGE_TLS_KEY, value: "/pki/tls.key"}
+            - {name: BRIDGE_KAFKA_BROKERS, value: "kafka:9092"}
+            - {name: BRIDGE_SCHEMA_REGISTRY_URL, value: "http://schema-registry:8081"}
+            - {name: BRIDGE_HTTP_ADDR, value: ":9102"}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          readinessProbe: {httpGet: {path: /healthz, port: http}, periodSeconds: 10}
+          livenessProbe: {httpGet: {path: /healthz, port: http}, periodSeconds: 20, failureThreshold: 6}
+          resources:
+            requests: {cpu: 50m, memory: 128Mi}
+            limits: {cpu: 500m, memory: 128Mi}
+          volumeMounts:
+            - {name: pki, mountPath: /pki, readOnly: true}
+      volumes:
+        - name: pki
+          secret: {secretName: bridge-mtls, defaultMode: 0440}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: bridge
+  labels: {app.kubernetes.io/name: bridge}
+spec:
+  selector: {app.kubernetes.io/name: bridge}
+  ports: [{name: http, port: 9102, targetPort: http}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: persist
+  labels: {app.kubernetes.io/name: persist, app.kubernetes.io/part-of: garden-iot}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app.kubernetes.io/name: persist}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: persist, app.kubernetes.io/part-of: garden-iot}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: persist
+          image: REGISTRY/garden-persist:TAG
+          ports: [{name: http, containerPort: 9103}]
+          env:
+            - {name: PERSIST_KAFKA_BROKERS, value: "kafka:9092"}
+            - {name: PERSIST_DATABASE_URL, valueFrom: {secretKeyRef: {name: garden-persist, key: database-url}}}
+            - {name: PERSIST_HTTP_ADDR, value: ":9103"}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          readinessProbe: {httpGet: {path: /healthz, port: http}, periodSeconds: 10}
+          livenessProbe: {httpGet: {path: /healthz, port: http}, periodSeconds: 20, failureThreshold: 6}
+          resources:
+            requests: {cpu: 50m, memory: 128Mi}
+            limits: {cpu: 500m, memory: 128Mi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: persist
+  labels: {app.kubernetes.io/name: persist}
+spec:
+  selector: {app.kubernetes.io/name: persist}
+  ports: [{name: http, port: 9103, targetPort: http}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: streams
+  labels: {app.kubernetes.io/name: streams, app.kubernetes.io/part-of: garden-iot}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}  # o estado das janelas está em memória: uma instância só
+  selector:
+    matchLabels: {app.kubernetes.io/name: streams}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: streams, app.kubernetes.io/part-of: garden-iot}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: streams
+          image: REGISTRY/garden-streams:TAG
+          ports: [{name: http, containerPort: 9105}]
+          env:
+            - {name: STREAMS_KAFKA_BROKERS, value: "kafka:9092"}
+            - {name: STREAMS_SCHEMA_REGISTRY_URL, value: "http://schema-registry:8081"}
+            - {name: STREAMS_HTTP_ADDR, value: ":9105"}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          readinessProbe: {httpGet: {path: /healthz, port: http}, periodSeconds: 10}
+          livenessProbe: {httpGet: {path: /healthz, port: http}, periodSeconds: 20, failureThreshold: 6}
+          resources:
+            requests: {cpu: 50m, memory: 128Mi}
+            limits: {cpu: 500m, memory: 128Mi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: streams
+  labels: {app.kubernetes.io/name: streams}
+spec:
+  selector: {app.kubernetes.io/name: streams}
+  ports: [{name: http, port: 9105, targetPort: http}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: irrigation
+  labels: {app.kubernetes.io/name: irrigation, app.kubernetes.io/part-of: garden-iot}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}  # duas instâncias regariam o mesmo canteiro duas vezes
+  selector:
+    matchLabels: {app.kubernetes.io/name: irrigation}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: irrigation, app.kubernetes.io/part-of: garden-iot}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: irrigation
+          image: REGISTRY/garden-irrigation:TAG
+          ports: [{name: http, containerPort: 9104}]
+          env:
+            - {name: IRRIGATION_MQTT_URL, value: "tls://emqx:8883"}
+            - {name: IRRIGATION_MQTT_CLIENT_ID, value: "irrigation"}
+            - {name: IRRIGATION_TLS_CA, value: "/pki/ca.pem"}
+            - {name: IRRIGATION_TLS_CERT, value: "/pki/tls.crt"}
+            - {name: IRRIGATION_TLS_KEY, value: "/pki/tls.key"}
+            - {name: IRRIGATION_DATABASE_URL, valueFrom: {secretKeyRef: {name: garden-irrigation, key: database-url}}}
+            - {name: IRRIGATION_HTTP_ADDR, value: ":9104"}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          readinessProbe: {httpGet: {path: /healthz, port: http}, periodSeconds: 10}
+          livenessProbe: {httpGet: {path: /healthz, port: http}, periodSeconds: 20, failureThreshold: 6}
+          resources:
+            requests: {cpu: 50m, memory: 128Mi}
+            limits: {cpu: 500m, memory: 128Mi}
+          volumeMounts:
+            - {name: pki, mountPath: /pki, readOnly: true}
+      volumes:
+        - name: pki
+          secret: {secretName: irrigation-mtls, defaultMode: 0440}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: irrigation
+  labels: {app.kubernetes.io/name: irrigation}
+spec:
+  selector: {app.kubernetes.io/name: irrigation}
+  ports: [{name: http, port: 9104, targetPort: http}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web
+  labels: {app.kubernetes.io/name: web, app.kubernetes.io/part-of: garden-iot}
+spec:
+  replicas: 2
+  selector:
+    matchLabels: {app.kubernetes.io/name: web}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: web, app.kubernetes.io/part-of: garden-iot}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: web
+          image: REGISTRY/garden-web:TAG
+          ports: [{name: http, containerPort: 8080}]
+          env:
+            - {name: WEB_API_UPSTREAM, value: "http://api:8090"}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          readinessProbe: {httpGet: {path: /healthz, port: http}, periodSeconds: 10}
+          livenessProbe: {httpGet: {path: /healthz, port: http}, periodSeconds: 20, failureThreshold: 6}
+          resources:
+            requests: {cpu: 50m, memory: 64Mi}
+            limits: {cpu: 500m, memory: 64Mi}
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+            - {name: confd, mountPath: /etc/nginx/conf.d}
+      volumes:
+        - {name: tmp, emptyDir: {}}
+        - {name: confd, emptyDir: {}}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: web
+  labels: {app.kubernetes.io/name: web}
+spec:
+  selector: {app.kubernetes.io/name: web}
+  ports: [{name: http, port: 8080, targetPort: http}]

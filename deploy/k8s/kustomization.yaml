@@ -1,0 +1,16 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: garden-iot
+resources:
+  - apps.yaml
+  - emqx.yaml
+  - network-policies.yaml
+  - pdb.yaml
+# Troque os placeholders pelas imagens publicadas (nenhuma foi publicada por este repositório).
+images:
+  - {name: REGISTRY/garden-api, newTag: TAG}
+  - {name: REGISTRY/garden-bridge, newTag: TAG}
+  - {name: REGISTRY/garden-persist, newTag: TAG}
+  - {name: REGISTRY/garden-streams, newTag: TAG}
+  - {name: REGISTRY/garden-irrigation, newTag: TAG}
+  - {name: REGISTRY/garden-web, newTag: TAG}

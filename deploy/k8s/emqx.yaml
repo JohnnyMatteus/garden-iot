@@ -1,0 +1,73 @@
+---
+# EMQX em nó único com volume persistente: a sessão durável da bridge e o nome do nó dependem dele (ADR 0013).
+# O nome do nó fica fixo em emqx.conf (emqx@127.0.0.1) e o volume guarda /opt/emqx/data. Um nó, um disco: ver o runbook.
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: emqx
+  labels: {app.kubernetes.io/name: emqx, app.kubernetes.io/part-of: garden-iot}
+spec:
+  serviceName: emqx
+  replicas: 1
+  selector:
+    matchLabels: {app.kubernetes.io/name: emqx}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: emqx, app.kubernetes.io/part-of: garden-iot}
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 60   # desligamento limpo descarrega o buffer de escrita do armazenamento durável
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        fsGroup: 1000
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: emqx
+          image: emqx/emqx:5.8.6
+          ports:
+            - {name: mqtts, containerPort: 8883}
+            - {name: dashboard, containerPort: 18083}
+          env:
+            - {name: EMQX_DASHBOARD__DEFAULT_PASSWORD, valueFrom: {secretKeyRef: {name: emqx, key: dashboard-password}}}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+          readinessProbe: {exec: {command: [/opt/emqx/bin/emqx, ctl, status]}, periodSeconds: 10, initialDelaySeconds: 20}
+          resources:
+            requests: {cpu: 250m, memory: 1Gi}
+            limits: {cpu: "1", memory: 1Gi}
+          volumeMounts:
+            - {name: data, mountPath: /opt/emqx/data}
+            - {name: config, mountPath: /opt/emqx/etc/emqx.conf, subPath: emqx.conf, readOnly: true}
+            - {name: config, mountPath: /opt/emqx/etc/acl.conf, subPath: acl.conf, readOnly: true}
+            - {name: certs, mountPath: /opt/emqx/etc/certs, readOnly: true}
+      volumes:
+        - name: config
+          configMap: {name: emqx-config}      # criado de infra/emqx (ver README)
+        - name: certs
+          secret: {secretName: emqx-tls}      # ca.pem, emqx.pem e emqx.key emitidos pela CA
+  volumeClaimTemplates:
+    - metadata: {name: data}
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources: {requests: {storage: 10Gi}}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: emqx
+spec:
+  selector: {app.kubernetes.io/name: emqx}
+  ports: [{name: mqtts, port: 8883, targetPort: mqtts}]
+---
+# Entrada dos dispositivos (mTLS termina no EMQX, nunca em um balanceador que o desfaça).
+apiVersion: v1
+kind: Service
+metadata:
+  name: emqx-public
+  annotations: {}   # anotações do provedor de nuvem para um LoadBalancer TCP (sem terminação TLS)
+spec:
+  type: LoadBalancer
+  selector: {app.kubernetes.io/name: emqx}
+  ports: [{name: mqtts, port: 8883, targetPort: mqtts}]
