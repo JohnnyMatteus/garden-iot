@@ -1,0 +1,27 @@
+syntax = "proto3";
+
+package telemetria.agregada.v1;
+
+import "google/protobuf/timestamp.proto";
+
+option go_package = "github.com/JohnnyMatteus/garden-iot/contracts/gen/go/telemetria/agregada/v1;agregadav1";
+
+// Agregado1m resume uma grandeza de um sensor numa janela fixa de 1 minuto (tempo do evento, UTC).
+// Tópico Kafka: telemetria.agregada.1m.v1, chave = tenant/node/sensor/quantity. Depois de um reinício
+// do processador uma janela pode sair parcial (count menor); o consumidor fica com a última mensagem
+// de cada (chave, window_start) e trata count como a amostra efetivamente vista.
+message Agregado1m {
+  string tenant_id = 1;
+  string garden_id = 2;
+  string node_id = 3;
+  string sensor_id = 4;
+  string quantity = 5;
+  // Início da janela, alinhado ao minuto.
+  google.protobuf.Timestamp window_start = 6;
+  uint32 count = 7;
+  double min = 8;
+  double max = 9;
+  double avg = 10;
+  // Desvio padrão populacional das leituras da janela (0 com uma leitura só).
+  double stddev = 11;
+}

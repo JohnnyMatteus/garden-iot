@@ -19,5 +19,6 @@ O garden-iot é um projeto próprio, ao lado do kafka-telemetry. Pode reaproveit
 | [0011](0011-persistencia-como-segundo-binario-do-modulo-bridge.md) | M1-10 | Persistência Kafka → TimescaleDB como segundo binário do módulo bridge | não |
 | [0012](0012-api-do-garden.md) | pedido do autor | Serviço `api` (REST, SSE, JWT) como fronteira para web e comandos | não |
 | [0013](0013-confirmacao-de-entrega-da-telemetria-e-reinicio-do-broker.md) | impl. | PUBACK 0x10 como falha de entrega; sessão durável do EMQX 5.8 (nó único) para o reinício do broker | sim |
+| [0014](0014-streams-de-dominio-no-modulo-da-bridge.md) | 5.2 | Streams de domínio: normalizada, agregada de 1 minuto e anomalias | não |
 
 Onde o design doc não registra alternativas, o ADR diz isso explicitamente em vez de inventar; o autor completa antes de aceitar.

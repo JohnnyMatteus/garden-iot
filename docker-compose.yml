@@ -305,6 +305,32 @@ services:
     read_only: true
     networks: [garden]
 
+  streams:
+    <<: *hardening
+    build:
+      context: .
+      dockerfile: services/bridge/Dockerfile
+      target: streams
+    profiles: [core]
+    depends_on:
+      kafka-init:
+        condition: service_completed_successfully
+      schema-init:
+        condition: service_completed_successfully
+    environment:
+      STREAMS_KAFKA_BROKERS: kafka:9092
+      STREAMS_SCHEMA_REGISTRY_URL: http://schema-registry:8081
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:9105/healthz"]
+      interval: 10s
+      timeout: 3s
+      retries: 6
+      start_period: 10s
+    mem_limit: 128m
+    cap_drop: [ALL]
+    read_only: true
+    networks: [garden]
+
   web:
     <<: *hardening
     build:

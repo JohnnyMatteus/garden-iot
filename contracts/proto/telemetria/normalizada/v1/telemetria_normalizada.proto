@@ -1,0 +1,29 @@
+syntax = "proto3";
+
+package telemetria.normalizada.v1;
+
+import "google/protobuf/timestamp.proto";
+
+option go_package = "github.com/JohnnyMatteus/garden-iot/contracts/gen/go/telemetria/normalizada/v1;normalizadav1";
+
+// LeituraNormalizada é uma leitura em grandeza de domínio (saída do DevicePayloadTranslator, ADR 0007).
+// Tópico Kafka: telemetria.normalizada.v1, chave = node_id (o mapeamento nó para canteiro vive no
+// contexto Cultivo, não no stream). Uma mensagem por leitura.
+message LeituraNormalizada {
+  string tenant_id = 1;
+  string garden_id = 2;
+  string node_id = 3;
+  // Identificador do sensor dentro do nó.
+  string sensor_id = 4;
+  // Nome da grandeza (contracts/quantity): soil_moisture_vwc_pct, air_temp_c, ...
+  string quantity = 5;
+  double value = 6;
+  // pct, celsius, lux, w_m2 ou bool.
+  string unit = 7;
+  // ok, estimado ou o motivo do descarte de qualidade.
+  string quality = 8;
+  // Instante da leitura medido no nó.
+  google.protobuf.Timestamp read_at = 9;
+  // Sequência do lote de origem; com node_id identifica o lote.
+  uint64 sequence = 10;
+}

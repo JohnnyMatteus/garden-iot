@@ -97,8 +97,9 @@ contracts-breaking: ## buf breaking contra origin/main
 	cd contracts && $(BUF) breaking --against '../.git#branch=origin/main,subdir=contracts'
 
 .PHONY: contracts-gen
-contracts-gen: ## Regenera contracts/gen/go
-	cd contracts && $(BUF) generate
+contracts-gen: ## Regenera contracts/gen/go com buf e protoc-gen-go fixados em tools/codegen (go tool, nada global)
+	cd tools/codegen && bin=$$(mktemp -d) && go build -o $$bin/protoc-gen-go google.golang.org/protobuf/cmd/protoc-gen-go \
+	  && PATH="$$bin:$$PATH" go tool buf generate ../../contracts --template ../../contracts/buf.gen.yaml --output ../../contracts
 
 .PHONY: clean
 clean: ## Remove containers, volumes e certificados gerados

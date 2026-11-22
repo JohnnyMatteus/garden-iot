@@ -1,0 +1,31 @@
+syntax = "proto3";
+
+package telemetria.anomalia.v1;
+
+import "google/protobuf/timestamp.proto";
+
+option go_package = "github.com/JohnnyMatteus/garden-iot/contracts/gen/go/telemetria/anomalia/v1;anomaliav1";
+
+// AnomaliaDetectada é publicada quando um sensor foge do comportamento esperado (design doc, seção 5.2).
+// Tópico Kafka: telemetria.anomalias.v1, chave = tenant/node/sensor/quantity.
+message AnomaliaDetectada {
+  enum Kind {
+    KIND_UNSPECIFIED = 0;
+    // Valor idêntico por horas: sensor travado.
+    KIND_SENSOR_STUCK = 1;
+    // Média da janela longe da média móvel exponencial (z-score acima do limite).
+    KIND_DEVIATION = 2;
+  }
+
+  string tenant_id = 1;
+  string garden_id = 2;
+  string node_id = 3;
+  string sensor_id = 4;
+  string quantity = 5;
+  Kind kind = 6;
+  google.protobuf.Timestamp detected_at = 7;
+  // Valor (média da janela) que disparou a detecção.
+  double value = 8;
+  // Em KIND_DEVIATION, o z-score; em KIND_SENSOR_STUCK, há quantos segundos o valor não muda.
+  double score = 9;
+}

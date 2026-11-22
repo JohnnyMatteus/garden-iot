@@ -19,3 +19,6 @@ register() { # subject arquivo-proto
 }
 
 register telemetria.bruta.v1-value "$PROTO_DIR/telemetria/bruta/v1/telemetria_bruta.proto"
+register telemetria.normalizada.v1-value "$PROTO_DIR/telemetria/normalizada/v1/telemetria_normalizada.proto"
+register telemetria.agregada.1m.v1-value "$PROTO_DIR/telemetria/agregada/v1/telemetria_agregada.proto"
+register telemetria.anomalias.v1-value "$PROTO_DIR/telemetria/anomalia/v1/telemetria_anomalia.proto"
