@@ -109,6 +109,11 @@ mTLS obrigatório (não há listener em texto claro), um certificado por nó, AC
 
 ## Próximos passos
 
-M2 streams (agregações, VPD, ET₀, anomalias, DLQ), M3 irrigação e Cultivo, M4 nó atuador e comandos, M5 IA, M6 Kubernetes, OTA assinado, carga e hardware real. Ver [plano de entrega](docs/design-doc.md).
+O que de fato falta (detalhes e evidências no relatório da entrega e nos ADRs 0013 a 0015):
+
+- Validar no CI e no aparelho: sessão durável do EMQX (ADR 0013), streams, intertravamento e app do nó atuador (não compilado, nunca rodado em placa), login e assistente.
+- Streams `irrigacao.decisoes.v1` e `comandos.v1`; tela para propostas do assistente e para o cultivo; visão (foto da folha), RAG e evals do assistente.
+- Produção: Kafka, Schema Registry, TimescaleDB e Vault gerenciados, ferramenta de migração do banco, Ingress/TLS do front, ensaio de backup e restauração, RPO e RTO (`deploy/k8s`, `docs/runbooks`).
+- OTA assinado, testes de carga e de caos, hardware real num canteiro.
 
 Licença MIT.
