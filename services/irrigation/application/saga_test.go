@@ -245,3 +245,17 @@ func count(s []string, v string) (n int) {
 	}
 	return
 }
+
+// Segunda camada contra bomba a seco, independente do sensor de nível (que pode estar mal ligado): sem vazão a rega é
+// abortada e a válvula fecha, com alerta. (Sem medidor de vazão, o Reported devolve FlowLpm nil e a saga também falha:
+// "nó não reportou vazão".)
+func TestDryPumpWithZeroFlowCompensatesEvenIfReservoirSensorSaidOK(t *testing.T) {
+	s, node, sk := setup()
+	zero := 0.0
+	node.flow = &zero
+	out, err := s.Run(context.Background(), req)
+	require.NoError(t, err)
+	assert.Equal(t, application.StatusCompensated, out.Status)
+	assert.Equal(t, application.ValveClosed, node.valve)
+	assert.NotEmpty(t, sk.alerts)
+}

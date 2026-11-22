@@ -1,73 +1,158 @@
 #include "valve_guard.h"
 
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-static const char *find_value(const char *json, size_t len, const char *key)
+/* Parser estrito do objeto plano {"chave": valor, ...}. Valores: string sem escape, inteiro, true, false, null. */
+typedef struct {
+    const char *p;
+    const char *end;
+} cur_t;
+
+static void skip_ws(cur_t *c)
 {
-    char pat[24];
-    size_t kl = strlen(key);
-    if (kl + 3 > sizeof pat) {
-        return NULL;
+    while (c->p < c->end && (*c->p == ' ' || *c->p == '\t' || *c->p == '\r' || *c->p == '\n')) {
+        c->p++;
     }
-    pat[0] = '"';
-    memcpy(pat + 1, key, kl);
-    pat[kl + 1] = '"';
-    pat[kl + 2] = '\0';
-    for (size_t i = 0; i + kl + 2 <= len; i++) {
-        if (memcmp(json + i, pat, kl + 2) != 0) {
-            continue;
-        }
-        const char *p = json + i + kl + 2;
-        const char *end = json + len;
-        while (p < end && (*p == ' ' || *p == ':')) {
-            p++;
-        }
-        return p < end ? p : NULL;
-    }
-    return NULL;
 }
 
-static bool read_string(const char *json, size_t len, const char *key, char *dst, size_t cap)
+static bool read_str(cur_t *c, char *dst, size_t cap)
 {
-    const char *p = find_value(json, len, key);
-    const char *end = json + len;
-    if (p == NULL || *p != '"') {
+    if (c->p >= c->end || *c->p != '"') {
         return false;
     }
-    p++;
+    c->p++;
     size_t n = 0;
-    while (p < end && *p != '"') {
-        if (*p == '\\' || n + 1 >= cap) {
-            return false; /* escapes e textos longos não fazem parte do contrato */
+    while (c->p < c->end && *c->p != '"') {
+        if (*c->p == '\\' || (unsigned char)*c->p < 0x20 || n + 1 >= cap) {
+            return false; /* escapes, controles e textos longos não fazem parte do contrato */
         }
-        dst[n++] = *p++;
+        dst[n++] = *c->p++;
     }
-    if (p >= end) {
+    if (c->p >= c->end) {
         return false;
     }
+    c->p++;
     dst[n] = '\0';
     return true;
 }
 
-static bool read_int(const char *json, size_t len, const char *key, int64_t *out)
+typedef struct {
+    bool has_id, has_action, has_dur, has_exp;
+    char id[VG_ID_MAX];
+    char action[16];
+    int64_t dur, exp;
+} fields_t;
+
+static bool read_int_tok(cur_t *c, int64_t *out)
 {
-    const char *p = find_value(json, len, key);
-    if (p == NULL) {
-        return false;
-    }
     char buf[24];
     size_t n = 0;
-    const char *end = json + len;
-    while (p < end && n + 1 < sizeof buf && ((*p >= '0' && *p <= '9') || *p == '-')) {
-        buf[n++] = *p++;
+    if (c->p < c->end && *c->p == '-') {
+        buf[n++] = *c->p++;
     }
-    if (n == 0) {
+    size_t digits = 0;
+    while (c->p < c->end && *c->p >= '0' && *c->p <= '9') {
+        if (n + 1 >= sizeof buf) {
+            return false;
+        }
+        buf[n++] = *c->p++;
+        digits++;
+    }
+    if (digits == 0) {
         return false;
     }
     buf[n] = '\0';
     *out = strtoll(buf, NULL, 10);
     return true;
+}
+
+static bool skip_scalar(cur_t *c)
+{
+    char tmp[64];
+    int64_t v;
+    if (c->p < c->end && *c->p == '"') {
+        return read_str(c, tmp, sizeof tmp);
+    }
+    if ((size_t)(c->end - c->p) >= 4 && memcmp(c->p, "true", 4) == 0) {
+        c->p += 4;
+        return true;
+    }
+    if ((size_t)(c->end - c->p) >= 5 && memcmp(c->p, "false", 5) == 0) {
+        c->p += 5;
+        return true;
+    }
+    if ((size_t)(c->end - c->p) >= 4 && memcmp(c->p, "null", 4) == 0) {
+        c->p += 4;
+        return true;
+    }
+    return read_int_tok(c, &v);
+}
+
+static bool parse_flat(const char *json, size_t len, fields_t *f)
+{
+    cur_t c = {json, json + len};
+    char key[24];
+    memset(f, 0, sizeof *f);
+    skip_ws(&c);
+    if (c.p >= c.end || *c.p++ != '{') {
+        return false;
+    }
+    skip_ws(&c);
+    if (c.p < c.end && *c.p == '}') {
+        c.p++;
+    } else {
+        for (;;) {
+            skip_ws(&c);
+            if (!read_str(&c, key, sizeof key)) {
+                return false;
+            }
+            skip_ws(&c);
+            if (c.p >= c.end || *c.p++ != ':') {
+                return false;
+            }
+            skip_ws(&c);
+            if (strcmp(key, "id") == 0) {
+                if (f->has_id || !read_str(&c, f->id, sizeof f->id)) {
+                    return false;
+                }
+                f->has_id = true;
+            } else if (strcmp(key, "action") == 0) {
+                if (f->has_action || !read_str(&c, f->action, sizeof f->action)) {
+                    return false;
+                }
+                f->has_action = true;
+            } else if (strcmp(key, "duration_s") == 0) {
+                if (f->has_dur || !read_int_tok(&c, &f->dur)) {
+                    return false;
+                }
+                f->has_dur = true;
+            } else if (strcmp(key, "expires_at") == 0) {
+                if (f->has_exp || !read_int_tok(&c, &f->exp)) {
+                    return false;
+                }
+                f->has_exp = true;
+            } else if (!skip_scalar(&c)) { /* campo desconhecido: só escalar (evolução compatível), nunca objeto */
+                return false;
+            }
+            skip_ws(&c);
+            if (c.p >= c.end) {
+                return false;
+            }
+            if (*c.p == ',') {
+                c.p++;
+                continue;
+            }
+            if (*c.p == '}') {
+                c.p++;
+                break;
+            }
+            return false;
+        }
+    }
+    skip_ws(&c);
+    return c.p == c.end; /* nada depois do objeto */
 }
 
 static bool valid_id(const char *s)
@@ -86,29 +171,25 @@ static bool valid_id(const char *s)
 
 bool vg_parse_command(const char *json, size_t len, vg_cmd_t *out)
 {
-    char action[16];
-    int64_t dur = 0;
-    int64_t exp = 0;
+    fields_t f;
     memset(out, 0, sizeof *out);
-    if (!read_string(json, len, "id", out->id, sizeof out->id) || !valid_id(out->id) ||
-        !read_string(json, len, "action", action, sizeof action)) {
+    if (!parse_flat(json, len, &f) || !f.has_id || !f.has_action || !valid_id(f.id)) {
         return false;
     }
-    if (strcmp(action, "open_valve") == 0) {
+    strcpy(out->id, f.id);
+    if (strcmp(f.action, "open_valve") == 0) {
         out->action = VG_CMD_OPEN;
-    } else if (strcmp(action, "close_valve") == 0) {
+    } else if (strcmp(f.action, "close_valve") == 0) {
         out->action = VG_CMD_CLOSE;
     } else {
         return false;
     }
     /* close_valve pode vir sem duração e sem validade; open_valve exige as duas. */
-    bool has_dur = read_int(json, len, "duration_s", &dur);
-    bool has_exp = read_int(json, len, "expires_at", &exp);
-    if (out->action == VG_CMD_OPEN && (!has_dur || !has_exp)) {
+    if (out->action == VG_CMD_OPEN && (!f.has_dur || !f.has_exp)) {
         return false;
     }
-    out->duration_s = (dur < 0 || dur > (int64_t)UINT32_MAX) ? 0 : (uint32_t)dur;
-    out->expires_at = exp;
+    out->duration_s = (f.dur < 0 || f.dur > (int64_t)UINT32_MAX) ? 0 : (uint32_t)f.dur;
+    out->expires_at = f.exp;
     return true;
 }
 
@@ -151,6 +232,15 @@ static void do_close(vg_t *g)
     g->link_lost = false;
 }
 
+static void close_and_rest(vg_t *g, uint32_t mono_s)
+{
+    do_close(g);
+    if (g->cfg.min_rest_s > 0) {
+        g->resting = true;
+        g->rest_until_s = mono_s + g->cfg.min_rest_s;
+    }
+}
+
 vg_verdict_t vg_handle(vg_t *g, const vg_cmd_t *cmd, vg_inputs_t in, uint32_t mono_s, int64_t wall_s, bool *replayed)
 {
     vg_verdict_t v;
@@ -174,6 +264,10 @@ vg_verdict_t vg_handle(vg_t *g, const vg_cmd_t *cmd, vg_inputs_t in, uint32_t mo
         v = VG_REJECT_STALE_CLOCK;
     } else if (cmd->expires_at <= wall_s) {
         v = VG_REJECT_EXPIRED;
+    } else if (g->cfg.max_cmd_ttl_s > 0 && cmd->expires_at - wall_s > (int64_t)g->cfg.max_cmd_ttl_s) {
+        v = VG_REJECT_TTL_TOO_LONG;
+    } else if (g->resting && !g->open && (int32_t)(mono_s - g->rest_until_s) < 0) {
+        v = VG_REJECT_RESTING;
     } else if (cmd->duration_s == 0) {
         v = VG_REJECT_BAD_DURATION;
     } else if (!in.reservoir_ok) {
@@ -205,7 +299,7 @@ vg_close_reason_t vg_tick(vg_t *g, vg_inputs_t in, uint32_t mono_s)
         return VG_CLOSE_RESERVOIR;
     }
     if ((int32_t)(mono_s - g->deadline_s) >= 0 || (int32_t)(mono_s - (g->opened_at_s + g->cfg.max_open_s)) >= 0) {
-        do_close(g);
+        close_and_rest(g, mono_s);
         return VG_CLOSE_TIMEOUT;
     }
     if (in.link_up) {
@@ -221,4 +315,39 @@ vg_close_reason_t vg_tick(vg_t *g, vg_inputs_t in, uint32_t mono_s)
         }
     }
     return VG_KEEP;
+}
+
+int vg_format_response(char *buf, size_t cap, const char *id, bool accepted)
+{
+    int n = snprintf(buf, cap, "{\"id\":\"%s\",\"accepted\":%s}", id, accepted ? "true" : "false");
+    return (n > 0 && (size_t)n < cap) ? n : -1;
+}
+
+int vg_format_state(char *buf, size_t cap, bool open, bool have_flow, double flow_lpm, long long ts)
+{
+    int n;
+    if (have_flow) {
+        n = snprintf(buf, cap, "{\"valve\":\"%s\",\"flow_lpm\":%.2f,\"ts\":%lld}", open ? "open" : "closed", flow_lpm, ts);
+    } else {
+        n = snprintf(buf, cap, "{\"valve\":\"%s\",\"ts\":%lld}", open ? "open" : "closed", ts);
+    }
+    return (n > 0 && (size_t)n < cap) ? n : -1;
+}
+
+void vg_level_init(vg_level_filter_t *f, uint8_t need)
+{
+    f->need = need;
+    f->seen = 0;
+}
+
+bool vg_level_update(vg_level_filter_t *f, bool reading_has_water)
+{
+    if (!reading_has_water) {
+        f->seen = 0;
+        return false;
+    }
+    if (f->seen < 255) {
+        f->seen++;
+    }
+    return f->seen >= f->need;
 }

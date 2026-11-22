@@ -94,6 +94,21 @@ menu "Garden node"
         default 1800
         depends on GARDEN_NODE_ACTUATOR
 
+    config GARDEN_WATER_EXTERNAL_PULLDOWN
+        bool "O sensor de nível tem resistor externo para o terra (obrigatório em GPIO 34-39, sem pull interno)"
+        default n
+        depends on GARDEN_NODE_ACTUATOR
+
+    config GARDEN_VALVE_REST_S
+        int "Intertravamento: descanso mínimo depois de a válvula fechar por tempo, em segundos"
+        default 300
+        depends on GARDEN_NODE_ACTUATOR
+
+    config GARDEN_CMD_MAX_TTL_S
+        int "Intertravamento: validade máxima aceita de um comando (expires_at menos agora), em segundos"
+        default 120
+        depends on GARDEN_NODE_ACTUATOR
+
     config GARDEN_LINK_LOSS_CLOSE_S
         int "Intertravamento: fecha tudo se ficar sem conexão MQTT por mais que isto durante uma rega, em segundos"
         default 120

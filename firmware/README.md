@@ -69,10 +69,15 @@ de host em `test/host/test_valve_guard.c`), nunca do comando:
 | --- | --- |
 | Tempo máximo de válvula aberta, contado desde a abertura (um novo pedido não o estende) | `GARDEN_VALVE_MAX_OPEN_S` = 1800 s |
 | Perdeu a conexão MQTT durante a rega: fecha tudo | `GARDEN_LINK_LOSS_CLOSE_S` = 120 s |
-| Reservatório vazio: recusa abrir e fecha se esvaziar com a válvula aberta | sensor de nível em `GARDEN_WATER_GPIO` (1 = há água) |
-| Comando expirado, sem relógio confiável (SNTP) ou com duração 0 | recusado (`accepted: false`); `close_valve` é sempre aceito |
+| Reservatório vazio: recusa abrir e fecha se esvaziar com a válvula aberta; só conta como cheio com 3 leituras seguidas com água | sensor de nível em `GARDEN_WATER_GPIO` (1 = há água), com pull-down interno; GPIO 34-39 não têm pull interno e o build exige resistor externo para o terra (`GARDEN_WATER_EXTERNAL_PULLDOWN`) |
+| Comando expirado, sem relógio confiável (SNTP), com duração 0 ou com validade além de `GARDEN_CMD_MAX_TTL_S` (120 s) | recusado (`accepted: false`); `close_valve` é sempre aceito |
+| Depois de fechar por tempo, descanso antes de aceitar nova abertura (o teto não se renova com id novo) | `GARDEN_VALVE_REST_S` = 300 s |
 | Mesmo id de comando de novo | reconfirmado com o mesmo resultado, sem executar |
 | Partida | saídas desligadas antes da rede: válvula fechada |
+
+O firmware do atuador não usa trava entre as tarefas: o handler MQTT só enfileira o comando, a tarefa de segurança é dona do intertravamento e dos relés e nunca chama o cliente MQTT, e uma tarefa separada publica (o `esp_mqtt_task` segura o `MQTT_API_LOCK` ao despachar eventos e `esp_mqtt_client_publish` pega o mesmo lock; uma trava nossa na frente dos dois inverteria a ordem e travaria o intertravamento). O parser do comando é estrito (objeto plano, sem aninhamento, sem chave repetida).
+
+**Atenção, nó sensor (não alterado):** `sensors.c` configura o sensor de nível com pull-UP e 1 = há água, então fio solto lê "há água". Corrigir muda a fiação de um nó existente; ver o relatório do autor.
 
 Os valores são uma proposta para o autor revisar (o ADR 0004 não os fixa; o teto de 1800 s casa com o `CHECK` do
 banco e com o limite da API). **Não compilado nem rodado em placa neste ambiente:** só o `valve_guard` foi testado
