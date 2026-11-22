@@ -1,6 +1,6 @@
 # 0013. Confirmação de entrega da telemetria e reinício do broker
 
-- **Status:** Proposto (a parte B pede decisão do autor)
+- **Status:** Aceito em 2026-11-22: parte A implementada; parte B pela opção 1 (sessão durável, nó único), ainda não exercitada no CI
 - **Data:** 2026-11-22
 
 ## Contexto
@@ -16,24 +16,43 @@ No firmware, o `esp-mqtt` do ESP-IDF v5.4.1 (submódulo no commit `cac1552e62b04
 
 **Parte A (implementada).** O publicador só considera entregue uma publicação de telemetria quando o PUBACK confirma roteamento: `tools/fleet-sim/internal/publisher` passa a tratar `0x10` em `/telemetria` como falha (`ErrNoMatchingSubscribers`), e a repetição existente (`fleet.publish`, janela `-retry`) reenvia até a bridge reassinar. Só a telemetria exige assinante: estado e LWT podem não ter nenhum.
 
-A premissa é a ACL: só `svc:bridge`, pelo grupo `$share/bridge`, pode assinar `horta/+/+/+/telemetria` (`infra/emqx/acl.conf`; `svc:api` e `svc:irrigation` assinam apenas `estado` e `cmd/resposta`; dispositivos assinam só o próprio `cmd`). Por isso `0x10` equivale a "nenhuma réplica da bridge assinada". Se outro assinante passar a casar esse tópico (um painel, por exemplo), `0x10` deixa de proteger e esta decisão precisa ser revista. Os publicadores `api` e `irrigation` (comandos) têm outra semântica: `0x10` ali significa nó sem assinatura de `cmd`, tratada pelo gêmeo digital (ADR 0003), e não foi alterada.
+A premissa é a ACL: só `svc:bridge` pode assinar `horta/+/+/+/telemetria` (`infra/emqx/acl.conf`; `svc:api` e `svc:irrigation` assinam apenas `estado` e `cmd/resposta`; dispositivos assinam só o próprio `cmd`). Por isso `0x10` equivale a "nenhuma réplica da bridge assinada". Se outro assinante passar a casar esse tópico (um painel, por exemplo), `0x10` deixa de proteger e esta decisão precisa ser revista. Os publicadores `api` e `irrigation` (comandos) têm outra semântica: `0x10` ali significa nó sem assinatura de `cmd`, tratada pelo gêmeo digital (ADR 0003), e não foi alterada.
 
-**Parte B (pendente de decisão do autor).** Com a assinatura compartilhada atual, uma mensagem aceita e ainda não confirmada pela bridge não sobrevive ao reinício do nó. Opções:
+**Parte B (opção 1 aceita pelo autor em 2026-11-22): sessão durável do EMQX 5.8.6 open source, nó único, bridge único com client id fixo e assinatura sem `$share`.**
 
-1. **Sessão durável no open source, com assinatura não compartilhada.** `durable_sessions.enable`, volume de dados e nome de nó estáveis, bridge com client id fixo e filtro sem `$share`, ACL ajustada. Mantém licença e firmware; como a assinatura sobrevive ao restart, cobre também o 0x10 no aparelho. Custos: uma única bridge ativa (escalar exige particionar os filtros) e durabilidade limitada ao disco do nó. Não foi exercitada.
-2. **Confirmação fim a fim pela aplicação.** A bridge confirma ao nó depois de gravar no Kafka (por exemplo, `.../telemetria/ack` com o `seq`) e o nó só libera o lote do buffer com esse ack. É a garantia mais forte e mantém as réplicas. Custos: tópico e ACL novos, mudança no firmware e no simulador.
-3. **EMQX Enterprise.** Traz réplica e o app de assinatura compartilhada durável, com troca de licença e de imagem. Suporte e maturidade na 5.8 não verificados.
-4. **Aceitar a janela e documentar.** Não atende "confirmado nunca se perde".
+Alternativas não adotadas: confirmação fim a fim pela aplicação (ack da bridge ao nó, com mudança de firmware e de ACL), EMQX Enterprise (réplica e assinatura compartilhada durável, com troca de licença) e aceitar a janela. A opção 2 fica como evolução.
 
-Recomendação: 1 agora, por resolver o restart sem mudar firmware nem licença, e 2 quando a bridge precisar de réplicas ou o broker precisar sobreviver à perda do disco.
+Feito no repositório:
+
+- `infra/emqx/emqx.conf`: `durable_sessions.enable = true`, `durable_sessions.message_retention_period = "7d"`, `durable_storage.messages.backend = builtin_local`, `n_shards = 2`. Nome do nó (`emqx@127.0.0.1`) e `data_dir` já eram fixos e o volume `emqx-data` guarda o estado; o comentário no arquivo explica por que não mudar.
+- `infra/emqx/acl.conf`: a bridge assina `horta/+/+/+/telemetria` sem `$share`. A linha `$share/bridge/...` foi removida por redundante: `emqx_channel` (`do_check_sub_authzs2`, v5.8.6) autoriza só o filtro real de uma assinatura compartilhada, então a ACL **não** consegue impedir uma segunda bridge em `$share`. O que impede é o client id fixo (a conexão nova derruba a antiga).
+- Bridge (`services/bridge`): assinatura simples; `BRIDGE_MQTT_SHARE_GROUP` removido; `BRIDGE_MQTT_SESSION_EXPIRY` passa a 168h (igual à retenção). A bridge que recebe DISCONNECT 0x8E (sessão assumida) encerra com `ErrSessionTakenOver` em vez de reconectar, para duas bridges não se derrubarem em laço.
+- Testes: `TestBrokerRestartLosesNothing` mantido como estava; novos `TestBrokerRestartWithBridgeStoppedLosesNothing` (bridge parada durante o reinício; exige que parte das leituras ainda esteja só no broker antes de religá-la), `TestSecondBridgeSameClientIDLosesNothing`, `TestSecondBridgeOtherClientIDDoesNotDuplicateRows` e `TestOnlyBridgeSubscribesToTelemetry` (ACL). O `TestMain` do pacote para a bridge do compose durante a execução (senão ela entregaria as mensagens e nenhum teste provaria a sessão do próprio teste) e a religa no fim.
+
+O que o fonte da v5.8.6 confirma (arquivos em `emqx/emqx@v5.8.6`):
+
+- Chaves: `emqx_schema.erl` (`durable_sessions`: `enable` padrão `false`, `message_retention_period` padrão `1d`, `session_gc_interval` padrão `10m`, `heartbeat_interval` padrão `5s`) e `emqx_ds_schema.erl` (`durable_storage.messages`: no perfil CE o único backend é `builtin_local`, padrão; `n_shards` padrão 16; `data_dir` opcional, padrão `emqx:data_dir()`; `local_write_buffer.flush_interval` oculto, padrão 100 ms, e `max_items` padrão 1000).
+- Backend: `emqx_ds_backends/rebar.config.script` inclui só `emqx_ds_builtin_local` no perfil CE (o `builtin_raft` é do EE); o README do backend diz que ele não serve a cluster. É RocksDB local em `data_dir`.
+- Sessão: usa o armazenamento durável quando o Session Expiry do CONNECT é maior que 0 (`emqx_session:choose_impl_candidates`); o expiry de um cliente MQTT 5 vem do próprio CONNECT (`emqx_channel:expiry_interval`), e `mqtt.session_expiry_interval` (2h) só vale para MQTT 3. O estado das sessões fica em tabelas `rocksdb_copies` e a tabela de rotas das assinaturas duráveis em `disc_copies` (mria).
+- **O que é persistido antes do PUBACK: só o enfileiramento.** `emqx_broker:do_publish` chama `emqx_persistent_message:persist/1`, que só grava se há rota durável para o tópico (`has_any_route`) e o faz com `emqx_ds:store_batch(..., #{sync => false})`; em `emqx_ds_buffer` isso é um `gen_server:cast` que devolve `ok` na hora, e `ok` vira `[persisted]` e PUBACK 0x00. A escrita em si acontece depois: o buffer descarrega a cada 100 ms ou com 1000 itens e faz `rocksdb:write_batch` com WAL ligado (`disable_wal = false`). Não encontrei `sync`/fsync explícito no código do EMQX; que o WAL não é sincronizado a cada escrita é inferência do padrão do RocksDB, não verificada.
+- Expiração e retenção: a documentação do EMQX descreve `message_retention_period` como o tempo em que o broker guarda mensagens enviadas a sessões duráveis, e diz que as mensagens somem quando a sessão expira. Com o Session Expiry de 168h da bridge e retenção de 7d, uma bridge fora do ar por mais de 7 dias perde o que estava enfileirado.
+
+Efeito sobre o PUBACK 0x10: enquanto a sessão da bridge existir, a rota durável existe, então o broker devolve 0x00 mesmo com a bridge desconectada ou depois de um reinício. O 0x10 passa a ocorrer só antes da primeira assinatura ou depois de a sessão expirar, e o tratamento da parte A continua valendo.
 
 ## Garantia e limite reais
 
-- **Garantido agora:** o simulador não dá por entregue telemetria que o broker descartou por falta de assinante; a bridge e o persist são at-least-once com idempotência no banco (ADR 0011). No simulador, isso fecha a janela entre o reinício do broker e a nova assinatura da bridge, enquanto durar o `-retry`.
-- **Não garantido:** mensagens que o EMQX já roteou para a sessão da bridge e ainda não foram confirmadas por ela, se o nó reiniciar nesse intervalo. O teste de reinício pode continuar apontando essa perda, e ela não deve ser "resolvida" com timeout maior nem esperando a bridge no teste.
-- **Firmware:** como o esp-mqtt fixado não expõe o reason code, o nó não detecta `0x10` e apagaria o lote do buffer offline mesmo quando a bridge estava fora. Sem trocar a versão do ESP-IDF ou adotar a opção 1 ou a 2, o firmware tem a mesma perda que o simulador tinha. Não alterei o firmware, que não pude compilar neste ambiente.
+- **Garantido pelo código e pelos testes unitários:** o simulador não dá por entregue telemetria que o broker descartou por falta de assinante; a bridge e o persist são at-least-once com idempotência no banco (ADR 0011); uma segunda bridge com o mesmo client id faz a primeira encerrar (teste com broker em memória).
+- **Esperado pela opção 1, ainda não exercitado:** os testes de integração acima só rodam no CI (`e2e`). Até o primeiro verde deles, o reinício do broker com a bridge parada ou ligada deve ser tratado como hipótese.
+- **Limites que a opção 1 não remove:**
+  - **Um nó, um disco.** `builtin_local` não replica. Perder o volume `emqx-data` (ou trocar o nome do nó) perde a sessão e tudo que estava enfileirado nela. Backup do volume, ver runbooks.
+  - **Janela de escrita.** O PUBACK sai antes de a mensagem estar no RocksDB. Numa parada abrupta do processo (kill -9, falha do host, queda de energia) podem se perder as mensagens ainda no buffer (até 100 ms ou 1000 itens) e, se o WAL não for sincronizado, as que só estavam no cache do sistema operacional. O `terminate` do buffer faz flush, então o desligamento limpo deveria cobrir; não verifiquei que o `docker restart` chega a ele sem SIGKILL (`stop_grace_period: 30s` no compose).
+  - **Uma bridge ativa.** Escalar a bridge exige particionar os filtros por client id, não réplicas no mesmo grupo. Segunda bridge com outro client id recebe cópia de tudo (duplicadas descartadas pelo banco, ADR 0011), sem perda.
+  - **Prazo de ausência da bridge:** 7 dias (retenção e Session Expiry).
+  - **Firmware:** continua sem ver o reason code do PUBACK (esp-mqtt fixado). Com a sessão durável o 0x10 deixa de ocorrer no reinício do broker, o que cobre o caso, mas o nó ainda apaga o lote do buffer offline ao receber PUBACK sem saber se foi roteado. Não alterei o firmware, que não pude compilar neste ambiente.
+- **Quando passar para a opção 2** (ack fim a fim pela aplicação): bridge com réplicas, ou broker que precise sobreviver à perda do disco.
 
 ## Consequências
 
-- O comportamento do simulador agora é testado por `routing_test.go` apenas na lógica de decisão; o caso completo (restart do EMQX) só o CI exercita.
-- O que sobrar da perda no teste de reinício aponta para a parte B e deve virar decisão do autor, não ajuste de teste.
+- O comportamento do simulador é testado por `routing_test.go` apenas na lógica de decisão; o reinício do EMQX só o CI exercita.
+- Se `TestBrokerRestartLosesNothing` ou o caso com a bridge parada apontarem perda no CI, a causa a investigar é a janela de escrita acima, não timeout nem espera no teste.
+- Um EMQX que não leia o `emqx.conf` novo falha ao subir; o CI `e2e` é o primeiro lugar em que isso aparece.

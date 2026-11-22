@@ -86,7 +86,7 @@ func publish(t *testing.T, broker, topic, payload string) {
 func runSubscriber(t *testing.T, broker string, h bridgemqtt.Handler) {
 	t.Helper()
 	sub := bridgemqtt.NewSubscriber(bridgemqtt.Config{
-		BrokerURL: broker, ClientID: "bridge-test", ShareGroup: "bridge", TopicFilter: "horta/+/+/+/telemetria",
+		BrokerURL: broker, ClientID: "bridge-test", TopicFilter: "horta/+/+/+/telemetria",
 		SessionExpiry: time.Minute, RetryBackoff: 20 * time.Millisecond,
 	}, h, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	ctx, cancel := context.WithCancel(context.Background())
@@ -100,7 +100,7 @@ func runSubscriber(t *testing.T, broker string, h bridgemqtt.Handler) {
 	}
 }
 
-func TestReceivesThroughSharedSubscription(t *testing.T) {
+func TestReceivesTelemetry(t *testing.T) {
 	broker := startBroker(t)
 	rec := &recorder{}
 	runSubscriber(t, broker, rec)
@@ -122,6 +122,52 @@ func TestRetriesUntilHandlerSucceeds(t *testing.T) {
 	assert.Eventually(t, func() bool { return len(rec.got()) == 1 }, 5*time.Second, 50*time.Millisecond)
 }
 
-func TestSharedFilter(t *testing.T) {
-	assert.Equal(t, "$share/g/horta/+/+/+/telemetria", bridgemqtt.SharedFilter("g", "horta/+/+/+/telemetria"))
+// Duas bridges com o mesmo client id: a que perde a sessão encerra com erro explícito, em vez de
+// reconectar e disputar a sessão, e quem fica continua recebendo.
+func TestSecondBridgeWithSameClientIDTakesOverAndFirstStops(t *testing.T) {
+	broker := startBroker(t)
+	recA, recB := &recorder{}, &recorder{}
+	cfg := bridgemqtt.Config{
+		BrokerURL: broker, ClientID: "bridge-test", TopicFilter: "horta/+/+/+/telemetria",
+		SessionExpiry: time.Minute, RetryBackoff: 20 * time.Millisecond,
+	}
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+
+	a := bridgemqtt.NewSubscriber(cfg, recA, log)
+	ctxA, cancelA := context.WithCancel(context.Background())
+	defer cancelA()
+	errA := make(chan error, 1)
+	go func() { errA <- a.Run(ctxA) }()
+	select {
+	case <-a.Ready():
+	case <-time.After(10 * time.Second):
+		t.Fatal("assinatura da primeira bridge não ficou ativa")
+	}
+
+	b := bridgemqtt.NewSubscriber(cfg, recB, log)
+	ctxB, cancelB := context.WithCancel(context.Background())
+	errB := make(chan error, 1)
+	go func() { errB <- b.Run(ctxB) }()
+	t.Cleanup(func() { cancelB(); <-errB })
+
+	select {
+	case err := <-errA:
+		require.ErrorIs(t, err, bridgemqtt.ErrSessionTakenOver)
+	case <-time.After(10 * time.Second):
+		t.Fatal("a primeira bridge não encerrou ao perder a sessão")
+	}
+
+	select {
+	case <-b.Ready():
+	case <-time.After(10 * time.Second):
+		t.Fatal("a segunda bridge não assinou")
+	}
+	publish(t, broker, "horta/t1/h1/N/telemetria", `{"seq":1}`)
+	assert.Eventually(t, func() bool { return len(recB.got()) == 1 }, 5*time.Second, 50*time.Millisecond)
+	assert.Empty(t, recA.got())
+	select {
+	case err := <-errB:
+		t.Fatalf("a bridge que ficou encerrou: %v", err)
+	default:
+	}
 }

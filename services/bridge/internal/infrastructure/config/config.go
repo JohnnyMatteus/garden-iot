@@ -14,9 +14,8 @@ import (
 type Config struct {
 	MQTTURL        string        `env:"BRIDGE_MQTT_URL,required"`
 	MQTTClientID   string        `env:"BRIDGE_MQTT_CLIENT_ID" envDefault:"bridge"`
-	MQTTShareGroup string        `env:"BRIDGE_MQTT_SHARE_GROUP" envDefault:"bridge"`
 	MQTTFilter     string        `env:"BRIDGE_MQTT_FILTER" envDefault:"horta/+/+/+/telemetria"`
-	MQTTSession    time.Duration `env:"BRIDGE_MQTT_SESSION_EXPIRY" envDefault:"1h"`
+	MQTTSession    time.Duration `env:"BRIDGE_MQTT_SESSION_EXPIRY" envDefault:"168h"`
 	MaxInFlight    int           `env:"BRIDGE_MAX_IN_FLIGHT" envDefault:"32"`
 	TLSCert        string        `env:"BRIDGE_TLS_CERT"`
 	TLSKey         string        `env:"BRIDGE_TLS_KEY"`

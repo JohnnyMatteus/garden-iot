@@ -1,18 +1,32 @@
-// Package mqtt consome a telemetria do EMQX com assinatura compartilhada e ack manual.
+// Package mqtt consome a telemetria do EMQX por uma sessão durável de client id fixo, com ack manual.
+//
+// A assinatura é simples (sem $share): o EMQX 5.8 open source só persiste em disco a sessão
+// e as mensagens de assinaturas não compartilhadas (ADR 0013). Por isso existe uma única
+// bridge ativa por client id; uma segunda conexão com o mesmo id derruba a primeira.
 package mqtt
 
 import (
 	"context"
 	"crypto/tls"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/url"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/eclipse/paho.golang/autopaho"
 	"github.com/eclipse/paho.golang/paho"
 )
+
+// reasonSessionTakenOver é o reason code 0x8E do DISCONNECT que o broker envia à conexão antiga
+// quando outra conexão assume o mesmo client id.
+const reasonSessionTakenOver = 0x8E
+
+// ErrSessionTakenOver indica que outra bridge conectou com o mesmo client id. A que perdeu a
+// sessão encerra em vez de reconectar: disputar a sessão faria as duas se derrubarem sem parar.
+var ErrSessionTakenOver = errors.New("sessão MQTT assumida por outra conexão com o mesmo client id: há mais de uma bridge ativa")
 
 // Handler devolve nil quando a mensagem pode ser confirmada ao broker.
 type Handler interface {
@@ -23,7 +37,6 @@ type Config struct {
 	BrokerURL       string
 	ClientID        string
 	TLS             *tls.Config
-	ShareGroup      string
 	TopicFilter     string
 	SessionExpiry   time.Duration
 	MaxInFlight     int
@@ -53,9 +66,6 @@ func NewSubscriber(cfg Config, h Handler, log *slog.Logger) *Subscriber {
 	return &Subscriber{cfg: cfg, handler: h, log: log, sem: make(chan struct{}, cfg.MaxInFlight), ready: make(chan struct{})}
 }
 
-// SharedFilter monta o filtro $share/{grupo}/{filtro}, que reparte as mensagens entre as réplicas.
-func SharedFilter(group, filter string) string { return "$share/" + group + "/" + filter }
-
 // Run conecta, assina e bloqueia até o contexto ser cancelado.
 func (s *Subscriber) Run(ctx context.Context) error {
 	u, err := url.Parse(s.cfg.BrokerURL)
@@ -64,6 +74,7 @@ func (s *Subscriber) Run(ctx context.Context) error {
 	}
 	connCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
+	var takenOver atomic.Bool
 
 	cm, err := autopaho.NewConnection(connCtx, autopaho.ClientConfig{
 		ServerUrls:                    []*url.URL{u},
@@ -76,10 +87,22 @@ func (s *Subscriber) Run(ctx context.Context) error {
 			// a função não pode bloquear, então a assinatura roda em goroutine
 			go s.subscribe(connCtx, cm)
 		},
+		OnConnectionDown: func() bool {
+			if takenOver.Load() {
+				cancel() // a fila de publicação do autopaho só termina com o contexto cancelado
+				return false
+			}
+			return true
+		},
 		OnConnectError: func(err error) { s.log.Warn("falha de conexão MQTT", "erro", err) },
 		ClientConfig: paho.ClientConfig{
 			ClientID:                   s.cfg.ClientID,
 			EnableManualAcknowledgment: true,
+			OnServerDisconnect: func(d *paho.Disconnect) {
+				if d.ReasonCode == reasonSessionTakenOver {
+					takenOver.Store(true)
+				}
+			},
 			OnPublishReceived: []func(paho.PublishReceived) (bool, error){
 				func(pr paho.PublishReceived) (bool, error) { s.dispatch(connCtx, pr); return true, nil },
 			},
@@ -90,10 +113,19 @@ func (s *Subscriber) Run(ctx context.Context) error {
 		return fmt.Errorf("conexão MQTT: %w", err)
 	}
 
-	<-ctx.Done()
-	s.drain()
-	<-cm.Done()
-	return nil
+	select {
+	case <-ctx.Done():
+		s.drain()
+		<-cm.Done()
+		return nil
+	case <-cm.Done():
+		cancel()
+		s.drain()
+		if takenOver.Load() {
+			return ErrSessionTakenOver
+		}
+		return errors.New("conexão MQTT encerrada sem pedido de desligamento")
+	}
 }
 
 // dispatch processa em goroutine limitada; o ack só sai depois de o handler confirmar.
@@ -140,7 +172,7 @@ func (s *Subscriber) drain() {
 }
 
 func (s *Subscriber) subscribe(ctx context.Context, cm *autopaho.ConnectionManager) {
-	filter := SharedFilter(s.cfg.ShareGroup, s.cfg.TopicFilter)
+	filter := s.cfg.TopicFilter
 	ack, err := cm.Subscribe(ctx, &paho.Subscribe{Subscriptions: []paho.SubscribeOptions{{Topic: filter, QoS: 1}}})
 	if err != nil {
 		s.log.Error("falha ao assinar", "filtro", filter, "erro", err)

@@ -71,7 +71,7 @@ func run() error {
 	prom := metrics.NewPrometheus()
 	handler := application.NewHandler(envelope.New(), producer, producer, dd, prom, log)
 	sub := bridgemqtt.NewSubscriber(bridgemqtt.Config{
-		BrokerURL: cfg.MQTTURL, ClientID: cfg.MQTTClientID, TLS: tlsCfg, ShareGroup: cfg.MQTTShareGroup,
+		BrokerURL: cfg.MQTTURL, ClientID: cfg.MQTTClientID, TLS: tlsCfg,
 		TopicFilter: cfg.MQTTFilter, SessionExpiry: cfg.MQTTSession, MaxInFlight: cfg.MaxInFlight,
 	}, handler, log)
 

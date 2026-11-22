@@ -17,6 +17,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -71,24 +72,44 @@ func build(t *testing.T, module, pkg string) string {
 }
 
 type process struct {
-	cmd *exec.Cmd
-	out *bytes.Buffer
+	cmd  *exec.Cmd
+	out  *syncBuffer
+	done chan struct{}
+	err  error
+}
+
+// syncBuffer evita corrida entre o processo que escreve e o teste que lê a saída.
+type syncBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (s *syncBuffer) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.Write(p)
+}
+
+func (s *syncBuffer) String() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.String()
 }
 
 func start(t *testing.T, bin string, env []string, args ...string) *process {
 	t.Helper()
-	p := &process{cmd: exec.Command(bin, args...), out: &bytes.Buffer{}}
+	p := &process{cmd: exec.Command(bin, args...), out: &syncBuffer{}, done: make(chan struct{})}
 	p.cmd.Env = append(os.Environ(), env...)
 	p.cmd.Stdout, p.cmd.Stderr = p.out, p.out
 	require.NoError(t, p.cmd.Start())
+	go func() { p.err = p.cmd.Wait(); close(p.done) }()
 	t.Cleanup(func() {
 		_ = p.cmd.Process.Signal(os.Interrupt)
-		done := make(chan struct{})
-		go func() { _ = p.cmd.Wait(); close(done) }()
 		select {
-		case <-done:
+		case <-p.done:
 		case <-time.After(10 * time.Second):
 			_ = p.cmd.Process.Kill()
+			<-p.done
 		}
 		if t.Failed() {
 			t.Logf("saída de %s:\n%s", filepath.Base(bin), p.out.String())
@@ -100,16 +121,36 @@ func start(t *testing.T, bin string, env []string, args ...string) *process {
 // run executa até o fim (usado no simulador, que termina sozinho).
 func (p *process) wait(t *testing.T) {
 	t.Helper()
-	require.NoError(t, p.cmd.Wait(), "saída:\n%s", p.out.String())
+	<-p.done
+	require.NoError(t, p.err, "saída:\n%s", p.out.String())
 }
 
-type pipeline struct{ pki string }
+// interrupt desliga o processo como o orquestrador faria (SIGINT) e espera a saída limpa.
+func (p *process) interrupt(t *testing.T) {
+	t.Helper()
+	require.NoError(t, p.cmd.Process.Signal(os.Interrupt))
+	select {
+	case <-p.done:
+	case <-time.After(15 * time.Second):
+		t.Fatalf("processo não encerrou após SIGINT:\n%s", p.out.String())
+	}
+}
 
-// O ACL só permite a assinatura compartilhada $share/bridge, então todo bridge do ambiente (inclusive o
-// container do compose) divide o mesmo grupo. A sessão MQTT dura 1h depois do desligamento (é o que
-// protege as mensagens em QoS 1 num reinício). Com um client id novo por teste, a sessão do teste
-// anterior ficava no EMQX como assinante do grupo e retinha a sua parcela das mensagens sem que
-// ninguém as lesse. Um client id fixo faz o bridge do próximo teste retomar a mesma sessão.
+// exitedWithin devolve a saída do processo se ele terminar sozinho dentro do prazo.
+func (p *process) exitedWithin(d time.Duration) (string, bool) {
+	select {
+	case <-p.done:
+		return p.out.String(), true
+	case <-time.After(d):
+		return p.out.String(), false
+	}
+}
+
+// A bridge usa sessão durável do EMQX com client id fixo e assinatura simples (ADR 0013). O client id
+// fixo faz o próximo teste retomar a mesma sessão, em vez de deixar no broker uma sessão por teste
+// retendo mensagens que ninguém lê. A bridge do compose (client id "bridge") é parada no TestMain:
+// com ela ligada, as mensagens seriam entregues por ela e nenhum teste provaria a sessão da bridge
+// do próprio teste.
 const bridgeClientID = "bridge-integration-test"
 
 // Endereços fixos para a leitura de métricas no diagnóstico de falha.
@@ -118,6 +159,45 @@ const (
 	persistHTTP = "127.0.0.1:19103"
 )
 
+// TestMain para a bridge do compose enquanto os testes rodam e a religa no fim.
+func TestMain(m *testing.M) {
+	root, err := filepath.Abs("../..")
+	if err != nil {
+		panic(err)
+	}
+	compose := func(action string) {
+		out, err := exec.Command("docker", "compose", "--project-directory", root, "--profile", "core", action, "bridge").CombinedOutput()
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "aviso: docker compose %s bridge: %v\n%s", action, err, out)
+		}
+	}
+	compose("stop")
+	code := m.Run()
+	compose("start")
+	os.Exit(code)
+}
+
+// startBridge compila e sobe uma bridge como processo, com o client id e o endereço de métricas dados.
+func startBridge(t *testing.T, pki, clientID, httpAddr string, extraEnv ...string) *process {
+	t.Helper()
+	return startBridgeBin(t, build(t, "services/bridge", "./cmd/bridge"), pki, clientID, httpAddr, extraEnv...)
+}
+
+func startBridgeBin(t *testing.T, bin, pki, clientID, httpAddr string, extraEnv ...string) *process {
+	t.Helper()
+	return start(t, bin, append([]string{
+		"BRIDGE_MQTT_URL=" + mqttURL, "BRIDGE_MQTT_CLIENT_ID=" + clientID,
+		"BRIDGE_TLS_CA=" + filepath.Join(pki, "ca.pem"), "BRIDGE_TLS_CERT=" + filepath.Join(pki, "bridge.pem"),
+		"BRIDGE_TLS_KEY=" + filepath.Join(pki, "bridge.key"),
+		"BRIDGE_KAFKA_BROKERS=" + kafkaAddr, "BRIDGE_SCHEMA_REGISTRY_URL=" + registry, "BRIDGE_HTTP_ADDR=" + httpAddr,
+	}, extraEnv...))
+}
+
+type pipeline struct {
+	pki    string
+	bridge *process
+}
+
 // startPipeline sobe bridge e persist com um grupo de consumo novo.
 func startPipeline(t *testing.T) pipeline {
 	t.Helper()
@@ -125,21 +205,15 @@ func startPipeline(t *testing.T) pipeline {
 	if _, err := os.Stat(filepath.Join(pki, "bridge.pem")); err != nil {
 		t.Skipf("PKI ausente em %s (rode make up): %v", pki, err)
 	}
-	bridgeBin := build(t, "services/bridge", "./cmd/bridge")
 	persistBin := build(t, "services/bridge", "./cmd/persist")
 
-	start(t, bridgeBin, []string{
-		"BRIDGE_MQTT_URL=" + mqttURL, "BRIDGE_MQTT_CLIENT_ID=" + bridgeClientID, "BRIDGE_MQTT_SHARE_GROUP=bridge",
-		"BRIDGE_TLS_CA=" + filepath.Join(pki, "ca.pem"), "BRIDGE_TLS_CERT=" + filepath.Join(pki, "bridge.pem"),
-		"BRIDGE_TLS_KEY=" + filepath.Join(pki, "bridge.key"),
-		"BRIDGE_KAFKA_BROKERS=" + kafkaAddr, "BRIDGE_SCHEMA_REGISTRY_URL=" + registry, "BRIDGE_HTTP_ADDR=" + bridgeHTTP,
-	})
+	br := startBridge(t, pki, bridgeClientID, bridgeHTTP)
 	start(t, persistBin, []string{
 		"PERSIST_KAFKA_BROKERS=" + kafkaAddr, "PERSIST_KAFKA_GROUP=" + randomID("persist-"),
 		"PERSIST_DATABASE_URL=" + writerDSN(), "PERSIST_HTTP_ADDR=" + persistHTTP,
 	})
 	time.Sleep(3 * time.Second) // tempo para as assinaturas ficarem ativas
-	return pipeline{pki: pki}
+	return pipeline{pki: pki, bridge: br}
 }
 
 func writerDSN() string {

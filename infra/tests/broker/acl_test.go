@@ -153,6 +153,24 @@ func TestBridgeScope(t *testing.T) {
 	}
 }
 
+// A premissa do ADR 0013 é que só a bridge recebe a telemetria: o PUBACK 0x10 do simulador e a
+// sessão durável dependem disso. Vale também para a assinatura compartilhada, que o EMQX autoriza
+// pelo filtro real.
+func TestOnlyBridgeSubscribesToTelemetry(t *testing.T) {
+	for _, filter := range []string{"horta/+/+/+/telemetria", "$share/g/horta/+/+/+/telemetria", "horta/demo/horta-1/n1/telemetria"} {
+		for _, svc := range []string{"api", "irrigation", "fleet-sim"} {
+			c := mustConnect(ctxFor(t), t, service(svc))
+			if !subscribeDenied(ctxFor(t), c, filter) {
+				t.Errorf("svc:%s assinou %s", svc, filter)
+			}
+		}
+		n := mustConnect(ctxFor(t), t, device("demo", "horta-1", "n1"))
+		if !subscribeDenied(ctxFor(t), n, filter) {
+			t.Errorf("dispositivo assinou %s", filter)
+		}
+	}
+}
+
 func TestRevokedCertificateIsRefused(t *testing.T) {
 	provision(t, "demo", "horta-1", "revogado")
 	base := device("demo", "horta-1", "revogado")

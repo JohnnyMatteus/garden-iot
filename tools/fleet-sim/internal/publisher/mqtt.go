@@ -107,9 +107,10 @@ func (l *link) Publish(ctx context.Context, topic string, payload []byte) error 
 }
 
 // routingError diz se o PUBACK confirma o roteamento. O autopaho só trata códigos >= 0x80 como erro, então
-// 0x10 chegaria como sucesso. Só a telemetria exige assinante: a ACL só deixa o grupo $share/bridge
-// assiná-la, de modo que 0x10 significa que nenhuma réplica da bridge estava assinada (por exemplo logo
-// depois de o EMQX reiniciar, que perde as assinaturas em memória). Estado e LWT podem não ter assinante.
+// 0x10 chegaria como sucesso. Só a telemetria exige assinante: a ACL só deixa a bridge assiná-la, de
+// modo que 0x10 significa que não havia assinatura da bridge (a sessão durável a mantém depois de
+// um reinício do EMQX, então isso só ocorre antes da primeira assinatura ou se a sessão expirou).
+// Estado e LWT podem não ter assinante.
 func routingError(topic string, reason byte) error {
 	if reason == reasonNoMatchingSubscribers && strings.HasSuffix(topic, "/telemetria") {
 		return ErrNoMatchingSubscribers
