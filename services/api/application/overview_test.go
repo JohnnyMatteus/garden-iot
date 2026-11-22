@@ -116,3 +116,30 @@ func TestAggregateRejectsUnknownBucketAndHugeRange(t *testing.T) {
 		}
 	}
 }
+
+type autoStore struct{}
+
+func (autoStore) Recent(context.Context, string, string, string, int) ([]domain.AutoDecision, error) {
+	return []domain.AutoDecision{{At: t0.Add(-time.Hour), Kind: "postpone", Status: "decided", Reasons: []string{"wind: vento 8 m/s"}, NodeID: "n3"}}, nil
+}
+
+func TestBedDecisionsIncludesAutomaticDecisions(t *testing.T) {
+	s := gardenService()
+	s.AutoDecisions = autoStore{}
+	ds, err := s.BedDecisions(context.Background(), operator, "h1", "c1", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ds) != 4 {
+		t.Fatalf("esperava 4 linhas (2 comandos, 1 alerta, 1 decisão automática), veio %d", len(ds))
+	}
+	found := false
+	for _, d := range ds {
+		if d.Outcome == "postpone" && d.Reason == "Decisão automática: wind: vento 8 m/s" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("decisão automática ausente: %+v", ds)
+	}
+}

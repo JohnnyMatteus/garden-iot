@@ -20,4 +20,4 @@ O nó atuador aplica intertravamentos locais no firmware, que valem mesmo sem nu
 
 - O pior caso de falha da nuvem é "não rega", nunca "rega sem parar".
 - Regras duplicadas em dois lugares (firmware em C e domínio na nuvem), com testes nos dois (seção 11).
-- Os valores (tempo máximo, X minutos) não estão fixados no design doc.
+- Os valores (tempo máximo, X minutos) não estão fixados no design doc. O firmware traz uma proposta, configurável em Kconfig, para o autor revisar: 1800 s de teto desde a abertura (casa com o limite da API e o `CHECK` do banco) e 120 s sem conexão durante a rega. A lógica está em `firmware/components/garden_core/valve_guard.c`, com testes de host; o app do nó atuador (`firmware/main/actuator_node.c`) não foi compilado nem rodado em placa.

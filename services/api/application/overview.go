@@ -114,7 +114,7 @@ func (s *Service) ListCommands(ctx context.Context, p domain.Principal, gardenID
 }
 
 // BedDecisions reúne o que aconteceu no canteiro: regas pedidas e alertas das regras de segurança.
-// Quando o planejador passar a persistir as decisões automáticas, elas entram aqui.
+// As decisões automáticas do planejador (garden.irrigation_decision) entram junto.
 func (s *Service) BedDecisions(ctx context.Context, p domain.Principal, gardenID, bedID string, limit int) ([]domain.Decision, error) {
 	if limit <= 0 {
 		limit = 50
@@ -152,6 +152,15 @@ func (s *Service) BedDecisions(ctx context.Context, p domain.Principal, gardenID
 	for _, a := range alerts {
 		if a.NodeID != nil && inBed[*a.NodeID] {
 			ds = append(ds, domain.DecisionFromAlert(a))
+		}
+	}
+	if s.AutoDecisions != nil {
+		autos, err := s.AutoDecisions.Recent(ctx, p.TenantID, gardenID, bedID, limit)
+		if err != nil {
+			return nil, err
+		}
+		for _, a := range autos {
+			ds = append(ds, domain.DecisionFromAuto(a))
 		}
 	}
 	return domain.SortDecisions(ds, limit), nil

@@ -189,6 +189,7 @@ services:
       TELEMETRY_WRITER_PASSWORD: ${TELEMETRY_WRITER_PASSWORD:-dev-only-change-me}
       TELEMETRY_OPS_PASSWORD: ${TELEMETRY_OPS_PASSWORD:-dev-only-change-me}
       GARDEN_API_PASSWORD: ${GARDEN_API_PASSWORD:-dev-only-change-me}
+      IRRIGATION_DB_PASSWORD: ${IRRIGATION_DB_PASSWORD:-dev-only-change-me}
     ports:
       - "127.0.0.1:${TIMESCALEDB_PORT:-5432}:5432"
     volumes:
@@ -348,7 +349,7 @@ services:
       IRRIGATION_TLS_CA: /pki/ca.pem
       IRRIGATION_TLS_CERT: /pki/irrigation.pem
       IRRIGATION_TLS_KEY: /pki/irrigation.key
-      IRRIGATION_DATABASE_URL: postgres://svc_grafana:${TELEMETRY_OPS_PASSWORD:-dev-only-change-me}@timescaledb:5432/${POSTGRES_DB:-garden}
+      IRRIGATION_DATABASE_URL: postgres://svc_irrigation:${IRRIGATION_DB_PASSWORD:-dev-only-change-me}@timescaledb:5432/${POSTGRES_DB:-garden}
     volumes:
       - ${PKI_OUT_DIR:-./infra/pki/out}:/pki:ro
     healthcheck:

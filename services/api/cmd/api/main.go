@@ -80,7 +80,7 @@ func run(ctx context.Context, log *slog.Logger) error {
 	defer db.Close()
 
 	svc := &application.Service{
-		Catalog: db, Readings: db, Twin: db, Alerts: db, Commands: db,
+		Catalog: db, Readings: db, Twin: db, Alerts: db, Commands: db, AutoDecisions: postgres.AutoDecisions{DB: db},
 		Policy: domain.DefaultIrrigationPolicy(), Clock: systemClock{}, IDs: uuidGenerator{},
 		CommandTTL: 30 * time.Second, ConditionsMaxAge: 30 * time.Minute,
 	}

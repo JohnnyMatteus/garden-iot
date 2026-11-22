@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"strings"
 	"sync"
 	"time"
 
@@ -19,6 +20,8 @@ type Scheduler struct {
 	Beds    BedSource
 	Clock   Clock
 	Log     *slog.Logger
+	// Decisions é a trilha de auditoria. Regar sem conseguir gravar a decisão não é permitido.
+	Decisions DecisionLog
 	// DefaultWindMS é usado quando o nó não mede vento (firmware v1): subestima ET₀ em dia ventoso.
 	DefaultWindMS float64
 
@@ -27,6 +30,7 @@ type Scheduler struct {
 }
 
 type bedState struct {
+	lastKey     string // última decisão sem rega gravada, para não repetir a mesma linha a cada ciclo
 	balance     agronomy.Balance
 	irrigatedMM float64 // lâmina aplicada no dia corrente, descontada no fechamento do dia
 }
@@ -123,15 +127,51 @@ func (s *Scheduler) tickBed(ctx context.Context, bed Bed) error {
 		return err
 	}
 	s.Log.Info("decisão de rega", "bed", bed.ID, "decision", d.Kind, "reasons", d.Reasons)
+	id, err := s.recordDecision(ctx, bed, st, d, now)
+	if err != nil {
+		return fmt.Errorf("decisão não gravada, nada comandado: %w", err)
+	}
 	if d.Kind != DecisionIrrigate {
 		return nil
 	}
 	out, err := s.Saga.Run(ctx, *d.Request)
+	if id != "" {
+		if cerr := s.Decisions.Complete(context.WithoutCancel(ctx), id, out, s.Clock.Now()); cerr != nil {
+			s.Log.Error("desfecho da rega não gravado", "bed", bed.ID, "err", cerr)
+		}
+	}
 	s.mu.Lock()
 	st.irrigatedMM += out.Liters / bed.AreaM2
 	s.mu.Unlock()
 	s.Log.Info("rega encerrada", "bed", bed.ID, "status", out.Status, "liters", out.Liters, "reason", out.Reason)
 	return err
+}
+
+// recordDecision grava a decisão. Decisões sem rega só entram quando mudam; rega entra sempre.
+func (s *Scheduler) recordDecision(ctx context.Context, bed Bed, st *bedState, d Decision, now time.Time) (string, error) {
+	if s.Decisions == nil {
+		return "", nil
+	}
+	rec := DecisionRecord{Ref: bed.Ref, BedID: bed.ID, At: now, Kind: d.Kind, Reasons: d.Reasons}
+	if d.Request != nil {
+		rec.Liters, rec.Duration = d.Request.TargetL, d.Request.Duration
+	}
+	key := string(d.Kind) + "|" + strings.Join(d.Reasons, ";")
+	if d.Kind != DecisionIrrigate {
+		s.mu.Lock()
+		same := st.lastKey == key
+		s.mu.Unlock()
+		if same {
+			return "", nil
+		}
+	}
+	id, err := s.Decisions.Record(ctx, rec)
+	if err == nil && d.Kind != DecisionIrrigate {
+		s.mu.Lock()
+		st.lastKey = key
+		s.mu.Unlock()
+	}
+	return id, err
 }
 
 // Run executa Tick a cada interval e CloseDay na virada do dia (UTC) até o contexto terminar.

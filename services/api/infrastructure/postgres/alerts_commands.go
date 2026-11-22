@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"context"
+	"encoding/json"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -92,4 +93,32 @@ func (d *DB) Recent(ctx context.Context, tenant, gardenID, nodeID string, limit 
 		return qerr
 	})
 	return out, mapErr(err)
+}
+
+// Recent devolve as decisões automáticas do canteiro, mais recentes primeiro.
+func (d *DB) RecentAuto(ctx context.Context, tenant, gardenID, bedID string, limit int) (out []domain.AutoDecision, err error) {
+	err = d.asTenant(ctx, tenant, func(tx pgx.Tx) error {
+		rows, qerr := tx.Query(ctx, `SELECT decided_at, kind, status, reasons, node_id, COALESCE(planned_seconds, 0), liters, COALESCE(outcome_reason, '')
+			FROM garden.irrigation_decision WHERE garden_id = $1 AND bed_id = $2 ORDER BY decided_at DESC LIMIT $3`, gardenID, bedID, limit)
+		if qerr != nil {
+			return qerr
+		}
+		out, qerr = collect(rows, func(r pgx.Rows) (a domain.AutoDecision, e error) {
+			var reasons []byte
+			if e = r.Scan(&a.At, &a.Kind, &a.Status, &reasons, &a.NodeID, &a.PlannedSeconds, &a.Liters, &a.OutcomeReason); e != nil {
+				return
+			}
+			e = json.Unmarshal(reasons, &a.Reasons)
+			return
+		})
+		return qerr
+	})
+	return out, mapErr(err)
+}
+
+// AutoDecisions adapta DB à porta application.AutoDecisionStore.
+type AutoDecisions struct{ DB *DB }
+
+func (a AutoDecisions) Recent(ctx context.Context, tenant, gardenID, bedID string, limit int) ([]domain.AutoDecision, error) {
+	return a.DB.RecentAuto(ctx, tenant, gardenID, bedID, limit)
 }

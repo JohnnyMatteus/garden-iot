@@ -60,4 +60,43 @@ menu "Garden node"
         int "GPIO SCL (BH1750)"
         default 22
 
+    config GARDEN_NODE_ACTUATOR
+        bool "Nó atuador (válvula e bomba, sempre ligado) em vez de nó sensor"
+        default n
+
+    config GARDEN_VALVE_GPIO
+        int "GPIO do relé da válvula (normalmente fechada: nível desligado = fechada)"
+        default 25
+        depends on GARDEN_NODE_ACTUATOR
+
+    config GARDEN_PUMP_GPIO
+        int "GPIO do relé da bomba (só liga com a válvula aberta)"
+        default 26
+        depends on GARDEN_NODE_ACTUATOR
+
+    config GARDEN_RELAY_ACTIVE_HIGH
+        bool "Relés acionados em nível alto"
+        default y
+        depends on GARDEN_NODE_ACTUATOR
+
+    config GARDEN_FLOW_GPIO
+        int "GPIO do medidor de vazão (pulsos)"
+        default 33
+        depends on GARDEN_NODE_ACTUATOR
+
+    config GARDEN_FLOW_PULSES_PER_LITER
+        int "Pulsos por litro do medidor de vazão"
+        default 450
+        depends on GARDEN_NODE_ACTUATOR
+
+    config GARDEN_VALVE_MAX_OPEN_S
+        int "Intertravamento: tempo máximo de válvula aberta, em segundos (teto desde a abertura)"
+        default 1800
+        depends on GARDEN_NODE_ACTUATOR
+
+    config GARDEN_LINK_LOSS_CLOSE_S
+        int "Intertravamento: fecha tudo se ficar sem conexão MQTT por mais que isto durante uma rega, em segundos"
+        default 120
+        depends on GARDEN_NODE_ACTUATOR
+
 endmenu

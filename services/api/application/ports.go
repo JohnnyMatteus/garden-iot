@@ -88,3 +88,8 @@ type CommandPublisher interface {
 type Clock interface{ Now() time.Time }
 
 type IDGenerator interface{ NewID() string }
+
+// AutoDecisionStore lê as decisões automáticas da irrigação (gravadas pelo serviço irrigation).
+type AutoDecisionStore interface {
+	Recent(ctx context.Context, tenant, gardenID, bedID string, limit int) ([]domain.AutoDecision, error)
+}

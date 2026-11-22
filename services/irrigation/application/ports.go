@@ -101,3 +101,20 @@ type SensorSource interface {
 type ClimateSource interface {
 	Day(ctx context.Context, bed Bed, day time.Time) (agronomy.DailyWeather, error)
 }
+
+// DecisionRecord é uma decisão do planejador, gravada antes de qualquer comando (trilha de auditoria).
+type DecisionRecord struct {
+	Ref      NodeRef // nó atuador do canteiro
+	BedID    string
+	At       time.Time
+	Kind     DecisionKind
+	Reasons  []string
+	Liters   float64
+	Duration time.Duration
+}
+
+// DecisionLog persiste as decisões e o desfecho da rega. Record devolve o id usado em Complete.
+type DecisionLog interface {
+	Record(ctx context.Context, r DecisionRecord) (string, error)
+	Complete(ctx context.Context, id string, o Outcome, at time.Time) error
+}

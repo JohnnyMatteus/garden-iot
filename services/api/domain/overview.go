@@ -108,6 +108,31 @@ func DecisionFromCommand(c Command) Decision {
 	}
 }
 
+// AutoDecision é uma decisão do planejador de irrigação gravada pelo serviço irrigation.
+type AutoDecision struct {
+	At             time.Time
+	Kind           string // irrigate, skip, postpone, block
+	Status         string // decided, completed, compensated, failed
+	Reasons        []string
+	NodeID         string
+	PlannedSeconds int
+	Liters         *float64
+	OutcomeReason  string
+}
+
+// DecisionFromAuto mostra "rega decidida e concluída" como rega e as demais como decisão sem rega.
+func DecisionFromAuto(a AutoDecision) Decision {
+	outcome := a.Kind
+	if a.Kind == "irrigate" {
+		outcome = a.Status
+	}
+	reason := "Decisão automática: " + strings.Join(a.Reasons, "; ")
+	if a.OutcomeReason != "" {
+		reason += " (" + a.OutcomeReason + ")"
+	}
+	return Decision{At: a.At, Kind: DecisionIrrigation, Outcome: outcome, Reason: reason, NodeID: a.NodeID, DurationSeconds: a.PlannedSeconds}
+}
+
 func DecisionFromAlert(a Alert) Decision {
 	d := Decision{At: a.RaisedAt, Kind: DecisionAlert, Outcome: string(a.Severity), Reason: a.Message}
 	if a.NodeID != nil {

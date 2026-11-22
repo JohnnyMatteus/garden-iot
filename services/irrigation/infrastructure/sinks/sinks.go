@@ -22,3 +22,17 @@ func (s Log) Record(_ context.Context, r application.Record) error {
 		"status", r.Status, "reason", r.Reason, "liters", r.Liters, "started", r.Started, "elapsed", r.Elapsed)
 	return nil
 }
+
+// Fanout entrega o alerta a todos os destinos e devolve o primeiro erro, sem deixar um destino
+// quebrado esconder os outros (o log sempre sai).
+type Fanout []application.AlertSink
+
+func (f Fanout) Raise(ctx context.Context, a application.Alert) error {
+	var first error
+	for _, s := range f {
+		if err := s.Raise(ctx, a); err != nil && first == nil {
+			first = err
+		}
+	}
+	return first
+}

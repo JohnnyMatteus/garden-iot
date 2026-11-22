@@ -56,4 +56,25 @@ Vento, chuva e vazão ficam para o nó de vento e chuva (ver README das issues).
 - Sequência persistida no NVS antes de publicar e conferida contra a fila ao subir.
 - Watchdog de tarefa (`CONFIG_GARDEN_WDT_TIMEOUT_S`) com pânico e reinício; as esperas de rede
   realimentam o watchdog.
-- OTA assinado com rollback e intertravamentos de atuador não fazem parte do M1.
+- OTA assinado com rollback não faz parte do M1.
+
+## Nó atuador (M4)
+
+`CONFIG_GARDEN_NODE_ACTUATOR=y` troca o app do nó sensor pelo `main/actuator_node.c`: sempre ligado, assina
+`.../cmd`, responde em `.../cmd/resposta` e publica `.../estado` (retained) a cada mudança e a cada 30 s, no contrato de
+`contracts/mqtt/README.md`. A decisão de abrir é do intertravamento `components/garden_core/valve_guard.c` (puro, com testes
+de host em `test/host/test_valve_guard.c`), nunca do comando:
+
+| Regra | Valor padrão (Kconfig) |
+| --- | --- |
+| Tempo máximo de válvula aberta, contado desde a abertura (um novo pedido não o estende) | `GARDEN_VALVE_MAX_OPEN_S` = 1800 s |
+| Perdeu a conexão MQTT durante a rega: fecha tudo | `GARDEN_LINK_LOSS_CLOSE_S` = 120 s |
+| Reservatório vazio: recusa abrir e fecha se esvaziar com a válvula aberta | sensor de nível em `GARDEN_WATER_GPIO` (1 = há água) |
+| Comando expirado, sem relógio confiável (SNTP) ou com duração 0 | recusado (`accepted: false`); `close_valve` é sempre aceito |
+| Mesmo id de comando de novo | reconfirmado com o mesmo resultado, sem executar |
+| Partida | saídas desligadas antes da rede: válvula fechada |
+
+Os valores são uma proposta para o autor revisar (o ADR 0004 não os fixa; o teto de 1800 s casa com o `CHECK` do
+banco e com o limite da API). **Não compilado nem rodado em placa neste ambiente:** só o `valve_guard` foi testado
+(no host). O `actuator_node.c`, a ordem de acionamento da bomba e o estado dos pinos durante o reset precisam do
+build em Docker e de bancada. Wokwi não tem diagrama do atuador.

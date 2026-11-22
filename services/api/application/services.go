@@ -12,15 +12,16 @@ import (
 var ErrPublish = errors.New("broker indisponível")
 
 type Service struct {
-	Catalog   Catalog
-	Readings  ReadingStore
-	Twin      TwinStore
-	Alerts    AlertStore
-	Commands  CommandStore
-	Publisher CommandPublisher
-	Policy    domain.IrrigationPolicy
-	Clock     Clock
-	IDs       IDGenerator
+	Catalog       Catalog
+	Readings      ReadingStore
+	Twin          TwinStore
+	Alerts        AlertStore
+	Commands      CommandStore
+	AutoDecisions AutoDecisionStore
+	Publisher     CommandPublisher
+	Policy        domain.IrrigationPolicy
+	Clock         Clock
+	IDs           IDGenerator
 
 	CommandTTL       time.Duration // validade do comando no broker (Message Expiry)
 	ConditionsMaxAge time.Duration // idade máxima da leitura usada pela política

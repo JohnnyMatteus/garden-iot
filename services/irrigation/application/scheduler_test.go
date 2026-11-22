@@ -101,3 +101,65 @@ func TestTickDoesNothingWhenBedRegistryIsDown(t *testing.T) {
 	s := &application.Scheduler{Beds: &flakyBeds{err: errors.New("banco fora")}, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
 	s.Tick(context.Background()) // Sensors, Planner e Saga são nil: qualquer uso derrubaria o teste
 }
+
+type memLog struct {
+	recs      []application.DecisionRecord
+	completed map[string]application.Outcome
+	failRec   bool
+}
+
+func (m *memLog) Record(_ context.Context, r application.DecisionRecord) (string, error) {
+	if m.failRec {
+		return "", errors.New("banco fora")
+	}
+	m.recs = append(m.recs, r)
+	return "d" + string(rune('0'+len(m.recs))), nil
+}
+
+func (m *memLog) Complete(_ context.Context, id string, o application.Outcome, _ time.Time) error {
+	if m.completed == nil {
+		m.completed = map[string]application.Outcome{}
+	}
+	m.completed[id] = o
+	return nil
+}
+
+func dryHotScheduler(t *testing.T, log *memLog) (*application.Scheduler, *fakeNode) {
+	t.Helper()
+	w := agronomy.DailyWeather{TminC: 20, TmaxC: 34, RHminPct: 20, RHmaxPct: 50, WindMS: 3, WindHeightM: 2,
+		SolarMJm2Day: 26, LatitudeDeg: -23.5, ElevationM: 760, DayOfYear: 20}
+	s, node, _ := scheduler(t, fakeClimate{w: w}, application.Sensors{SoilMoisturePct: fp(20), SoilHealthy: true, AirTempC: fp(22)})
+	s.Decisions = log
+	for i := 0; i < 9; i++ {
+		s.CloseDay(context.Background(), now)
+	}
+	node.flow = fp(4)
+	return s, node
+}
+
+func TestDecisionIsRecordedBeforeTheValveOpensAndCompleted(t *testing.T) {
+	log := &memLog{}
+	s, node := dryHotScheduler(t, log)
+	s.Tick(context.Background())
+	require.Len(t, log.recs, 1)
+	assert.Equal(t, application.DecisionIrrigate, log.recs[0].Kind)
+	assert.Equal(t, []string{"open", "close"}, node.calls)
+	assert.Equal(t, application.StatusCompleted, log.completed["d1"].Status)
+}
+
+func TestNoIrrigationWhenDecisionCannotBeRecorded(t *testing.T) {
+	log := &memLog{failRec: true}
+	s, node := dryHotScheduler(t, log)
+	s.Tick(context.Background())
+	assert.Empty(t, node.calls, "sem trilha de auditoria a válvula não abre")
+}
+
+func TestRepeatedSkipIsRecordedOnce(t *testing.T) {
+	log := &memLog{}
+	s, _, _ := scheduler(t, fakeClimate{}, application.Sensors{SoilMoisturePct: fp(60), SoilHealthy: true, AirTempC: fp(22)})
+	s.Decisions = log
+	for i := 0; i < 3; i++ {
+		s.Tick(context.Background())
+	}
+	assert.Len(t, log.recs, 1)
+}

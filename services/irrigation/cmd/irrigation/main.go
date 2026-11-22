@@ -89,7 +89,8 @@ func run() error {
 	if !cfg.WeatherOff {
 		weather = openmeteo.NewClient()
 	}
-	sink := sinks.Log{L: log}
+	logSink := sinks.Log{L: log}
+	var sink application.AlertSink = sinks.Fanout{logSink, timescale.Alerts{R: reader}}
 	limits := safety.DefaultLimits()
 	sagaCfg := application.DefaultSagaConfig()
 	sagaCfg.Limits = limits
@@ -98,8 +99,9 @@ func run() error {
 	sched := &application.Scheduler{
 		Planner: &application.Planner{Weather: weather, Alerts: sink, Limits: limits, Horizon: 12 * time.Hour,
 			MaxDuration: cfg.MaxDuration, Log: log},
-		Saga:    &application.Saga{Actuator: bus, Twin: bus, Alerts: sink, Journal: sink, Clock: clock, Cfg: sagaCfg},
-		Sensors: reader, Climate: reader, Beds: bedSource, Clock: clock, Log: log, DefaultWindMS: cfg.DefaultWind,
+		Decisions: timescale.Decisions{R: reader},
+		Saga:      &application.Saga{Actuator: bus, Twin: bus, Alerts: sink, Journal: logSink, Clock: clock, Cfg: sagaCfg},
+		Sensors:   reader, Climate: reader, Beds: bedSource, Clock: clock, Log: log, DefaultWindMS: cfg.DefaultWind,
 	}
 
 	mux := http.NewServeMux()
