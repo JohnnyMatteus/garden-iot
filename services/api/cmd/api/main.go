@@ -117,9 +117,19 @@ func run(ctx context.Context, log *slog.Logger) error {
 		}
 	}()
 
+	passwords := auth.Bcrypt{}
+	dummy, err := passwords.Hash("sem-usuario")
+	if err != nil {
+		return err
+	}
+	authn := &application.Authenticator{
+		Users: db, Passwords: passwords, Tokens: verifier, Clock: systemClock{}, TTL: 8 * time.Hour,
+		Throttle: application.NewThrottle(5, 15*time.Minute), DummyHash: dummy,
+	}
+
 	srv := &http.Server{
 		Addr: env("API_ADDR", ":8090"), ReadHeaderTimeout: 5 * time.Second,
-		Handler: (&httpapi.Server{Svc: svc, Verifier: verifier, Log: log, SSEPeriod: 2 * time.Second}).Handler(),
+		Handler: (&httpapi.Server{Svc: svc, Auth: authn, Verifier: verifier, Log: log, SSEPeriod: 2 * time.Second}).Handler(),
 	}
 	errCh := make(chan error, 1)
 	go func() { errCh <- srv.ListenAndServe() }()

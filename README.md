@@ -26,7 +26,7 @@ Hortas domésticas e pequenos produtores regam no "olhômetro": água demais ou 
 
 Front-end em `web/` (Vue 3, Vuetify 3, TanStack Query, zod), identidade "Cota": a horta como planta baixa, com cada canteiro preenchido pelo nível de umidade, hachura no déficit até a faixa ideal e símbolo de válvula com traço de fluxo na rega em curso. Telas: mapa da horta, detalhe do canteiro, regas e comandos (desejado × reportado) e dispositivos.
 
-- `make api` em um terminal e `make web-dev` em outro (Vite em http://localhost:5173, `/api` vai para a API em :8090). O login pede um token: `make token TENANT=demo ROLE=operator`.
+- `make up` sobe a API (:8090) e o front (http://localhost:8088, nginx com `/api` para a API) no compose. Login de dev: `dono@demo.garden` com a senha `dev-only-change-me` (semente de `infra/timescaledb/init/50-demo.sql`; as sementes só rodam em volume novo, então `make clean` recria). Outros usuários: `make user EMAIL=x@y TENANT=demo ROLE=operator` (pede a senha). Para desenvolver o front: `make web-dev` (Vite em :5173).
 - No compose, o serviço `web` (profile `core`) serve o build por nginx em http://localhost:8088 e repassa `/api` para `WEB_API_UPSTREAM` (padrão: a API no host).
 - Limite conhecido: o balanço mostrado é o observado (umidade medida e rega aplicada); o balanço FAO-56 depende de o planejador de irrigação persistir o déficit.
 

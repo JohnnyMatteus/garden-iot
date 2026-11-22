@@ -73,8 +73,12 @@ test-integration: ## Integração (exige `make up`): ACL do broker e RLS do banc
 
 
 .PHONY: api
-api: ## Roda a API local (exige make up)
+api: ## Roda a API no host (pare o container antes: docker compose stop api)
 	cd services/api && go run ./cmd/api
+
+.PHONY: user
+user: ## Cria usuário do front: make user EMAIL=a@b TENANT=demo ROLE=operator (a senha vem do prompt)
+	cd services/api && API_ADMIN_DATABASE_URL="postgres://$(or $(POSTGRES_USER),garden_owner):$(or $(POSTGRES_PASSWORD),dev-only-change-me)@localhost:$(or $(TIMESCALEDB_PORT),5432)/$(or $(POSTGRES_DB),garden)" go run ./cmd/useradd $(EMAIL) $(TENANT) $(ROLE)
 
 .PHONY: web-dev
 web-dev: ## Front-end em modo dev (Vite em :5173, /api vai para a API em :8090)

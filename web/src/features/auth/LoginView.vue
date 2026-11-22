@@ -1,37 +1,47 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { signIn } from './session'
+import { login, loginErrorMessage } from './login'
 
 const router = useRouter()
-const token = ref('')
+const email = ref('')
+const password = ref('')
 const error = ref('')
+const busy = ref(false)
 
-function submit() {
-  if (!signIn(token.value)) {
-    error.value = 'Esse texto não é um token da API (esperado: JWT com tenant, papel e validade).'
-    return
+async function submit() {
+  busy.value = true
+  error.value = ''
+  try {
+    await login(email.value, password.value)
+    await router.push({ name: 'home' })
+  } catch (e) {
+    error.value = loginErrorMessage(e)
+  } finally {
+    busy.value = false
   }
-  router.push({ name: 'home' })
 }
 </script>
 
 <template>
   <main class="login">
-    <v-card class="pa-6" max-width="520" width="100%">
+    <v-card class="pa-6" max-width="420" width="100%">
       <p class="legenda text-medium-emphasis mb-1">Prancheta da horta</p>
-      <h1 class="text-h5 mb-2">Entrar na Cota</h1>
-      <p class="text-body-2 text-medium-emphasis mb-4">
-        A API emite tokens JWT por tenant e papel. Em desenvolvimento, gere um com
-        <code class="cota">make token TENANT=demo ROLE=operator</code> e cole abaixo.
-      </p>
+      <h1 class="text-h5 mb-4">Entrar na Cota</h1>
       <form @submit.prevent="submit">
-        <v-textarea
-          v-model="token" label="Token de acesso" rows="4" auto-grow variant="outlined" class="cota"
-          :error-messages="error" autocomplete="off" spellcheck="false" @update:model-value="error = ''"
+        <v-text-field
+          v-model="email" label="E-mail" type="email" autocomplete="username" variant="outlined"
+          :disabled="busy" @update:model-value="error = ''"
         />
-        <v-btn type="submit" color="primary" block :disabled="!token.trim()">Entrar</v-btn>
+        <v-text-field
+          v-model="password" label="Senha" type="password" autocomplete="current-password" variant="outlined"
+          :error-messages="error" :disabled="busy" @update:model-value="error = ''"
+        />
+        <v-btn type="submit" color="primary" block :loading="busy" :disabled="!email.trim() || !password">Entrar</v-btn>
       </form>
+      <p class="text-caption text-medium-emphasis mt-4">
+        Em desenvolvimento: <code class="cota">dono@demo.garden</code> com a senha de dev do README.
+      </p>
     </v-card>
   </main>
 </template>

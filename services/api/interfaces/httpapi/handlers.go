@@ -3,6 +3,7 @@ package httpapi
 import (
 	"encoding/json"
 	"fmt"
+	"net"
 	"net/http"
 	"strconv"
 	"time"
@@ -288,4 +289,28 @@ func (s *Server) aggregateReadings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ok(w, mapList(ps, toAggregatePoint))
+}
+
+func (s *Server) login(w http.ResponseWriter, r *http.Request) {
+	var in struct{ Email, Password string }
+	if err := decode(r, &in); err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	if s.Auth == nil || in.Email == "" || in.Password == "" {
+		s.fail(w, r, domain.ErrInvalidInput)
+		return
+	}
+	// A origem é o IP da conexão. Atrás do nginx do web ela é o IP do proxy, então o limite por e-mail
+	// é o que vale; confiar em X-Forwarded-For permitiria a um atacante trocar de chave a cada pedido.
+	origin, _, _ := net.SplitHostPort(r.RemoteAddr)
+	sess, err := s.Auth.Login(r.Context(), in.Email, in.Password, origin)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	ok(w, map[string]any{
+		"token": sess.Token, "expiresAt": sess.ExpiresAt.UTC().Format(time.RFC3339),
+		"tenant": sess.Principal.TenantID, "role": string(sess.Principal.Role), "subject": sess.Principal.Subject,
+	})
 }

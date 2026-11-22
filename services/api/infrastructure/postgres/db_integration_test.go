@@ -13,6 +13,7 @@ import (
 
 	"github.com/JohnnyMatteus/garden-iot/services/api/application"
 	"github.com/JohnnyMatteus/garden-iot/services/api/domain"
+	"github.com/JohnnyMatteus/garden-iot/services/api/infrastructure/auth"
 	"github.com/JohnnyMatteus/garden-iot/services/api/infrastructure/postgres"
 )
 
@@ -92,5 +93,35 @@ func TestTenantIsolationThroughRLS(t *testing.T) {
 	rs, err = db.History(ctx, other, application.ReadingQuery{GardenID: "horta-x", NodeID: "n1", Kind: "apitest_kind", Limit: 10})
 	if err != nil || len(rs) != 1 {
 		t.Fatalf("tenant não vê as próprias leituras: %v (%v)", rs, err)
+	}
+}
+
+// A semente de dev cria o usuário com crypt() do Postgres; o verificador bcrypt da API precisa aceitá-la,
+// e os papéis de tenant não podem ler a tabela de usuários.
+func TestSeededUserLogsInAndTenantRolesCannotReadUsers(t *testing.T) {
+	ctx := context.Background()
+	host := envOr("TIMESCALEDB_ADDR", "localhost:5432")
+	db, err := postgres.Connect(ctx, "postgres://svc_api:"+envOr("GARDEN_API_PASSWORD", "dev-only-change-me")+"@"+host+"/garden")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	u, err := db.FindUser(ctx, "dono@demo.garden")
+	if err != nil || u.TenantID != "demo" || u.Role != domain.RoleOwner {
+		t.Fatalf("usuário semente: %+v %v", u, err)
+	}
+	if !(auth.Bcrypt{}).Verify(u.PasswordHash, "dev-only-change-me") {
+		t.Fatal("hash do Postgres não confere com o verificador da API")
+	}
+	if _, err := db.FindUser(ctx, "ninguem@demo.garden"); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("usuário inexistente deveria dar ErrNotFound: %v", err)
+	}
+	tenant, err := pgx.Connect(ctx, "postgres://tenant_demo:dev-only-change-me@"+host+"/garden")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tenant.Close(ctx)
+	if _, err := tenant.Exec(ctx, "SELECT 1 FROM garden.app_user"); err == nil {
+		t.Fatal("papel de tenant leu garden.app_user")
 	}
 }

@@ -10,3 +10,8 @@ INSERT INTO garden.node (tenant_id, garden_id, id, kind, bed_id) VALUES
     ('demo', 'horta-1', 'n2', 'sensor', 'canteiro-2'),
     ('demo', 'horta-1', 'n3', 'actuator', 'canteiro-1');
 INSERT INTO garden.node_state (tenant_id, garden_id, node_id) VALUES ('demo', 'horta-1', 'n3');
+
+-- Usuário de demonstração do front (senha de dev). bcrypt por crypt(): compatível com o verificador da API.
+CREATE EXTENSION IF NOT EXISTS pgcrypto;
+INSERT INTO garden.app_user (email, tenant_id, role, password_hash)
+VALUES ('dono@demo.garden', 'demo', 'owner', crypt('dev-only-change-me', gen_salt('bf', 10)));

@@ -268,3 +268,44 @@ func TestAggregateValidatesBucket(t *testing.T) {
 		t.Fatalf("sem bucket: status %d", resp.StatusCode)
 	}
 }
+
+type loginUsers struct{}
+
+func (loginUsers) FindUser(_ context.Context, email string) (domain.User, error) {
+	if email != "ana@demo.garden" {
+		return domain.User{}, domain.ErrNotFound
+	}
+	h, _ := auth.Bcrypt{}.Hash("senha-correta-123")
+	return domain.User{Email: email, TenantID: "demo", Role: domain.RoleOwner, PasswordHash: h}, nil
+}
+
+func TestLoginEndpoint(t *testing.T) {
+	jwtAuth, _ := auth.NewJWT(secret, "garden-api")
+	dummy, _ := auth.Bcrypt{}.Hash("x")
+	authn := &application.Authenticator{Users: loginUsers{}, Passwords: auth.Bcrypt{}, Tokens: jwtAuth, Clock: clock{}, TTL: time.Hour,
+		Throttle: application.NewThrottle(2, time.Minute), DummyHash: dummy}
+	srv := httptest.NewServer((&httpapi.Server{Auth: authn, Verifier: jwtAuth, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}).Handler())
+	defer srv.Close()
+
+	resp, body := do(t, "POST", srv.URL+"/v1/auth/login", "", `{"email":"ana@demo.garden","password":"senha-correta-123"}`)
+	if resp.StatusCode != 200 || !strings.Contains(body, `"role":"owner"`) || !strings.Contains(body, `"tenant":"demo"`) {
+		t.Fatalf("status %d body %s", resp.StatusCode, body)
+	}
+	var out struct{ Token string }
+	_ = json.Unmarshal([]byte(body), &out)
+	if resp, _ := do(t, "GET", srv.URL+"/healthz", out.Token, ""); resp.StatusCode != 200 {
+		t.Fatalf("healthz %d", resp.StatusCode)
+	}
+	if resp, _ := do(t, "POST", srv.URL+"/v1/auth/login", "", `{"email":"ana@demo.garden","password":"errada"}`); resp.StatusCode != 401 {
+		t.Fatalf("senha errada = %d", resp.StatusCode)
+	}
+	if resp, _ := do(t, "POST", srv.URL+"/v1/auth/login", "", `{"email":"ana@demo.garden","password":"errada"}`); resp.StatusCode != 401 {
+		t.Fatalf("senha errada = %d", resp.StatusCode)
+	}
+	if resp, _ := do(t, "POST", srv.URL+"/v1/auth/login", "", `{"email":"ana@demo.garden","password":"errada"}`); resp.StatusCode != 429 {
+		t.Fatalf("depois do limite = %d", resp.StatusCode)
+	}
+	if resp, _ := do(t, "POST", srv.URL+"/v1/auth/login", "", `{"email":"","password":""}`); resp.StatusCode != 422 {
+		t.Fatalf("entrada vazia = %d", resp.StatusCode)
+	}
+}

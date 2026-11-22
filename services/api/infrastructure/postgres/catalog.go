@@ -122,3 +122,14 @@ func (d *DB) CreateNode(ctx context.Context, tenant string, n domain.Node) (doma
 	})
 	return n, mapErr(err)
 }
+
+// FindUser lê o cadastro de login com a conexão base do serviço (sem papel de tenant): o tenant é
+// justamente o que o login descobre.
+func (d *DB) FindUser(ctx context.Context, email string) (domain.User, error) {
+	var u domain.User
+	var role string
+	err := d.pool.QueryRow(ctx, `SELECT email, tenant_id, role, password_hash FROM garden.app_user WHERE email = $1`, email).
+		Scan(&u.Email, &u.TenantID, &role, &u.PasswordHash)
+	u.Role = domain.Role(role)
+	return u, mapErr(err)
+}

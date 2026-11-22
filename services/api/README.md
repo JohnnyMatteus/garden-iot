@@ -12,6 +12,8 @@ cmd/api          binário; cmd/devtoken emite JWT de desenvolvimento
 
 ## Rodar
 
+No compose (`make up`) a API já sobe em :8090 e o front a usa por `/api`. Login: `POST /v1/auth/login` com e-mail e senha (usuários em `garden.app_user`, bcrypt; tenant e papel vêm do cadastro; 5 falhas por e-mail e origem em 15 min bloqueiam; sem autoatendimento, usuários nascem por `cmd/useradd`). Pelo host:
+
 ```bash
 make up && make seed
 set -a; . ./.env; set +a

@@ -110,3 +110,12 @@ export const problemSchema = z.object({
   violations: z.array(z.object({ rule: z.string(), reason: z.string() })).optional(),
 })
 export type Problem = z.infer<typeof problemSchema>
+
+export const sessionSchema = z.object({
+  token: z.string(),
+  expiresAt: instant,
+  tenant: z.string(),
+  role: z.enum(['owner', 'operator', 'viewer']),
+  subject: z.string(),
+})
+export type SessionResponse = z.infer<typeof sessionSchema>

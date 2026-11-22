@@ -17,6 +17,7 @@ tags:
   - name: twin
   - name: alerts
   - name: irrigation
+  - name: auth
 paths:
   /healthz:
     get:
@@ -24,6 +25,28 @@ paths:
       security: []
       responses:
         "200": { description: ok }
+  /v1/auth/login:
+    post:
+      tags: [auth]
+      summary: Troca e-mail e senha por um JWT (8 h)
+      description: |
+        Tenant e papel vêm do cadastro do usuário. Erros de e-mail e de senha não se distinguem.
+        Cinco falhas por e-mail e origem em 15 minutos bloqueiam novas tentativas (429).
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/LoginInput" }
+      responses:
+        "200":
+          description: sessão
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Session" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
+        "429": { $ref: "#/components/responses/Problem" }
   /v1/gardens:
     get:
       tags: [catalog]
@@ -342,6 +365,21 @@ components:
                 properties:
                   rule: { type: string, enum: [role, node_kind, max_duration, frost, wind, reservoir, open_command] }
                   reason: { type: string }
+    LoginInput:
+      type: object
+      required: [email, password]
+      properties:
+        email: { type: string, maxLength: 254 }
+        password: { type: string, maxLength: 72 }
+    Session:
+      type: object
+      required: [token, expiresAt, tenant, role, subject]
+      properties:
+        token: { type: string }
+        expiresAt: { type: string, format: date-time }
+        tenant: { type: string }
+        role: { type: string, enum: [owner, operator, viewer] }
+        subject: { type: string }
     GardenInput:
       type: object
       required: [id, name]

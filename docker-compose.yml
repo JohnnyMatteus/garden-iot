@@ -270,16 +270,50 @@ services:
     read_only: true
     networks: [garden]
 
+  api:
+    <<: *hardening
+    build:
+      context: .
+      dockerfile: services/api/Dockerfile
+    profiles: [core]
+    depends_on:
+      emqx:
+        condition: service_healthy
+      timescaledb:
+        condition: service_healthy
+    environment:
+      API_DATABASE_URL: postgres://svc_api:${GARDEN_API_PASSWORD:-dev-only-change-me}@timescaledb:5432/${POSTGRES_DB:-garden}
+      API_JWT_SECRET: ${API_JWT_SECRET:-dev-only-change-me-with-32-chars-min!}
+      API_JWT_ISSUER: ${API_JWT_ISSUER:-garden-api}
+      API_ADDR: ":8090"
+      API_MQTT_URL: tls://emqx:8883
+      API_MQTT_SERVER_NAME: emqx
+      API_PKI_DIR: /pki
+    volumes:
+      - ${PKI_OUT_DIR:-./infra/pki/out}:/pki:ro
+    ports:
+      - "127.0.0.1:${API_PORT:-8090}:8090"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8090/healthz"]
+      interval: 10s
+      timeout: 3s
+      retries: 6
+      start_period: 10s
+    mem_limit: 128m
+    cap_drop: [ALL]
+    read_only: true
+    networks: [garden]
+
   web:
     <<: *hardening
     build:
       context: web
     profiles: [core]
     environment:
-      # A API roda no host (`make api`) até ganhar container próprio.
-      WEB_API_UPSTREAM: ${WEB_API_UPSTREAM:-http://host.docker.internal:8090}
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
+      WEB_API_UPSTREAM: ${WEB_API_UPSTREAM:-http://api:8090}
+    depends_on:
+      api:
+        condition: service_healthy
     ports:
       - "${WEB_PORT:-8088}:8080"
     healthcheck:

@@ -12,6 +12,9 @@ var (
 	ErrConflict     = errors.New("já existe")
 	ErrForbidden    = errors.New("papel sem permissão")
 	ErrInvalidInput = errors.New("entrada inválida")
+	// ErrUnauthenticated cobre usuário inexistente e senha errada sem distingui-los.
+	ErrUnauthenticated = errors.New("credenciais inválidas")
+	ErrTooManyAttempts = errors.New("tentativas demais")
 )
 
 var identifierRE = regexp.MustCompile(`^[a-z0-9-]{1,32}$`)
@@ -37,6 +40,14 @@ type Principal struct {
 	Subject  string
 	TenantID string
 	Role     Role
+}
+
+// User é o cadastro de login do front-end; o hash nunca sai da API.
+type User struct {
+	Email        string
+	TenantID     string
+	Role         Role
+	PasswordHash string
 }
 
 type Garden struct {

@@ -22,6 +22,7 @@ type TokenVerifier interface {
 
 type Server struct {
 	Svc       *application.Service
+	Auth      *application.Authenticator
 	Verifier  TokenVerifier
 	Log       *slog.Logger
 	SSEPeriod time.Duration
@@ -32,6 +33,7 @@ type principalKey struct{}
 func (s *Server) Handler() http.Handler {
 	r := chi.NewRouter()
 	r.Get("/healthz", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("ok")) })
+	r.Post("/v1/auth/login", s.login)
 	r.Group(func(r chi.Router) {
 		r.Use(s.authenticate)
 		r.Get("/v1/gardens", s.listGardens)
@@ -117,6 +119,11 @@ func (s *Server) fail(w http.ResponseWriter, r *http.Request, err error) {
 			body.Violations = append(body.Violations, violationBody{v.Rule, v.Reason})
 		}
 		writeJSON(w, http.StatusConflict, "application/problem+json", body)
+	case errors.Is(err, domain.ErrUnauthenticated):
+		problem(w, http.StatusUnauthorized, "e-mail ou senha incorretos", "")
+	case errors.Is(err, domain.ErrTooManyAttempts):
+		w.Header().Set("Retry-After", "900")
+		problem(w, http.StatusTooManyRequests, "tentativas demais", "aguarde alguns minutos")
 	case errors.Is(err, domain.ErrForbidden):
 		problem(w, http.StatusForbidden, "papel sem permissão", "")
 	case errors.Is(err, domain.ErrNotFound):
