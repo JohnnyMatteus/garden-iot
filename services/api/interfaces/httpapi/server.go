@@ -45,6 +45,10 @@ func (s *Server) Handler() http.Handler {
 			r.Get("/beds", s.listBeds)
 			r.Get("/beds/{bedId}/decisions", s.bedDecisions)
 			r.Post("/beds", s.createBed)
+			r.Post("/beds/{bedId}/proposals", s.proposeIrrigation)
+			r.Get("/proposals", s.listProposals)
+			r.Post("/proposals/{proposalId}/approve", s.approveProposal)
+			r.Post("/proposals/{proposalId}/reject", s.rejectProposal)
 			r.Get("/beds/{bedId}/cultivation", s.getCultivation)
 			r.Put("/beds/{bedId}/cultivation", s.putCultivation)
 			r.Get("/nodes", s.listNodes)
@@ -121,6 +125,8 @@ func (s *Server) fail(w http.ResponseWriter, r *http.Request, err error) {
 			body.Violations = append(body.Violations, violationBody{v.Rule, v.Reason})
 		}
 		writeJSON(w, http.StatusConflict, "application/problem+json", body)
+	case errors.Is(err, domain.ErrAdvisorUnavailable):
+		problem(w, http.StatusServiceUnavailable, "assistente de IA indisponível", err.Error())
 	case errors.Is(err, domain.ErrUnauthenticated):
 		problem(w, http.StatusUnauthorized, "e-mail ou senha incorretos", "")
 	case errors.Is(err, domain.ErrTooManyAttempts):

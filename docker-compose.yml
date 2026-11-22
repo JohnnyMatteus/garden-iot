@@ -290,6 +290,8 @@ services:
       API_MQTT_URL: tls://emqx:8883
       API_MQTT_SERVER_NAME: emqx
       API_PKI_DIR: /pki
+      # Vazio por padrão: o assistente de IA fica desligado e o endpoint de propostas responde 503.
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
     volumes:
       - ${PKI_OUT_DIR:-./infra/pki/out}:/pki:ro
     ports:

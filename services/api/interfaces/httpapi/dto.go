@@ -182,3 +182,34 @@ func toDecision(d domain.Decision) decisionDTO {
 func toAggregatePoint(p domain.AggregatePoint) aggregatePointDTO {
 	return aggregatePointDTO{p.At, p.Avg, p.Min, p.Max, p.Count}
 }
+
+type proposalDTO struct {
+	ID              string          `json:"id"`
+	BedID           string          `json:"bedId"`
+	NodeID          string          `json:"nodeId"`
+	DurationSeconds int             `json:"durationSeconds"`
+	Rationale       string          `json:"rationale"`
+	Sources         []string        `json:"sources"`
+	Confidence      string          `json:"confidence"`
+	Status          string          `json:"status"`
+	Violations      []violationBody `json:"violations"`
+	RequestedBy     string          `json:"requestedBy"`
+	CreatedAt       time.Time       `json:"createdAt"`
+	DecidedBy       string          `json:"decidedBy,omitempty"`
+	DecidedAt       *time.Time      `json:"decidedAt,omitempty"`
+	CommandID       string          `json:"commandId,omitempty"`
+}
+
+func toProposal(p domain.Proposal) proposalDTO {
+	v := make([]violationBody, 0, len(p.Violations))
+	for _, x := range p.Violations {
+		v = append(v, violationBody{x.Rule, x.Reason})
+	}
+	src := p.Sources
+	if src == nil {
+		src = []string{}
+	}
+	return proposalDTO{ID: p.ID, BedID: p.BedID, NodeID: p.NodeID, DurationSeconds: p.DurationSeconds, Rationale: p.Rationale, Sources: src,
+		Confidence: string(p.Confidence), Status: string(p.Status), Violations: v, RequestedBy: p.RequestedBy, CreatedAt: p.CreatedAt,
+		DecidedBy: p.DecidedBy, DecidedAt: p.DecidedAt, CommandID: p.CommandID}
+}

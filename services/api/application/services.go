@@ -18,6 +18,8 @@ type Service struct {
 	Alerts        AlertStore
 	Commands      CommandStore
 	AutoDecisions AutoDecisionStore
+	Advisor       Advisor
+	Proposals     ProposalStore
 	Publisher     CommandPublisher
 	Policy        domain.IrrigationPolicy
 	Clock         Clock

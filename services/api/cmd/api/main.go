@@ -18,6 +18,7 @@ import (
 
 	"github.com/JohnnyMatteus/garden-iot/services/api/application"
 	"github.com/JohnnyMatteus/garden-iot/services/api/domain"
+	"github.com/JohnnyMatteus/garden-iot/services/api/infrastructure/advisor/claude"
 	"github.com/JohnnyMatteus/garden-iot/services/api/infrastructure/auth"
 	"github.com/JohnnyMatteus/garden-iot/services/api/infrastructure/mqtt"
 	"github.com/JohnnyMatteus/garden-iot/services/api/infrastructure/postgres"
@@ -83,6 +84,19 @@ func run(ctx context.Context, log *slog.Logger) error {
 		Catalog: db, Readings: db, Twin: db, Alerts: db, Commands: db, AutoDecisions: postgres.AutoDecisions{DB: db},
 		Policy: domain.DefaultIrrigationPolicy(), Clock: systemClock{}, IDs: uuidGenerator{},
 		CommandTTL: 30 * time.Second, ConditionsMaxAge: 30 * time.Minute,
+	}
+
+	svc.Proposals = postgres.Proposals{DB: db}
+	// Sem ANTHROPIC_API_KEY o assistente fica desligado: o endpoint de propostas responde 503, nada é simulado.
+	if key := os.Getenv("ANTHROPIC_API_KEY"); key != "" {
+		adv, err := claude.New(claude.Config{APIKey: key, Model: os.Getenv("API_ADVISOR_MODEL"), BaseURL: os.Getenv("API_ADVISOR_BASE_URL")})
+		if err != nil {
+			return err
+		}
+		svc.Advisor = adv
+		log.Info("assistente de IA ligado", "model", env("API_ADVISOR_MODEL", "claude-opus-5-5"))
+	} else {
+		log.Info("assistente de IA desligado (ANTHROPIC_API_KEY ausente)")
 	}
 
 	tlsCfg, err := mtlsConfig(env("API_PKI_DIR", "infra/pki/out"))

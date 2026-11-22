@@ -18,6 +18,7 @@ tags:
   - name: alerts
   - name: irrigation
   - name: auth
+  - name: assistant
 paths:
   /healthz:
     get:
@@ -143,6 +144,83 @@ paths:
         "403": { $ref: "#/components/responses/Problem" }
         "404": { $ref: "#/components/responses/Problem" }
         "422": { $ref: "#/components/responses/Problem" }
+  /v1/gardens/{gardenId}/beds/{bedId}/proposals:
+    parameters:
+      - { $ref: "#/components/parameters/GardenId" }
+      - { name: bedId, in: path, required: true, schema: { type: string, pattern: "^[a-z0-9-]{1,32}$" } }
+    post:
+      tags: [assistant]
+      summary: Pede ao assistente de IA uma sugestão de rega (papel owner ou operator)
+      description: |
+        O assistente só propõe (ADR 0006): a proposta fica pendente e nenhum atuador é acionado. Ela já nasce `blocked`
+        se a política de segurança ou o filtro de conteúdo a barrarem. 200 com `proposal` nulo quando não há o que regar;
+        503 quando o assistente não está configurado ou falhou.
+      responses:
+        "201":
+          description: proposta criada
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [proposal]
+                properties:
+                  proposal: { $ref: "#/components/schemas/Proposal" }
+        "200":
+          description: o assistente não vê o que regar
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  proposal: { type: object, nullable: true }
+                  rationale: { type: string }
+                  confidence: { type: string, enum: [high, medium, low] }
+        "403": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+  /v1/gardens/{gardenId}/proposals:
+    parameters:
+      - { $ref: "#/components/parameters/GardenId" }
+    get:
+      tags: [assistant]
+      summary: Lista as propostas do assistente
+      parameters:
+        - { name: status, in: query, schema: { type: string, enum: [pending, approved, rejected, blocked] } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200 } }
+      responses:
+        "200":
+          description: propostas
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: "#/components/schemas/Proposal" } }
+  /v1/gardens/{gardenId}/proposals/{proposalId}/approve:
+    parameters:
+      - { $ref: "#/components/parameters/GardenId" }
+      - { name: proposalId, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      tags: [assistant]
+      summary: Aprova a proposta (papel owner); a rega nasce pela política de segurança, reavaliada agora
+      responses:
+        "202":
+          description: comando enviado
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Command" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+  /v1/gardens/{gardenId}/proposals/{proposalId}/reject:
+    parameters:
+      - { $ref: "#/components/parameters/GardenId" }
+      - { name: proposalId, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      tags: [assistant]
+      summary: Rejeita a proposta (papel owner)
+      responses:
+        "204": { description: rejeitada }
+        "403": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
   /v1/gardens/{gardenId}/nodes:
     get:
       tags: [catalog]
@@ -406,6 +484,31 @@ components:
         lon: { type: number, minimum: -180, maximum: 180 }
         elevationM: { type: number }
         moistureThresholdPct: { type: number, minimum: 0, maximum: 100 }
+    Proposal:
+      type: object
+      required: [id, bedId, nodeId, durationSeconds, rationale, sources, confidence, status, violations, requestedBy, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        bedId: { type: string }
+        nodeId: { type: string }
+        durationSeconds: { type: integer, minimum: 1, maximum: 1800 }
+        rationale: { type: string }
+        sources: { type: array, items: { type: string } }
+        confidence: { type: string, enum: [high, medium, low] }
+        status: { type: string, enum: [pending, approved, rejected, blocked] }
+        violations:
+          type: array
+          items:
+            type: object
+            required: [rule, reason]
+            properties:
+              rule: { type: string }
+              reason: { type: string }
+        requestedBy: { type: string }
+        createdAt: { type: string, format: date-time }
+        decidedBy: { type: string }
+        decidedAt: { type: string, format: date-time }
+        commandId: { type: string, format: uuid }
     LoginInput:
       type: object
       required: [email, password]

@@ -353,3 +353,49 @@ func (s *Server) putCultivation(w http.ResponseWriter, r *http.Request) {
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
+
+// proposeIrrigation pede uma sugestão ao assistente. 201 com a proposta, ou 200 com proposal nulo quando não há o que regar.
+func (s *Server) proposeIrrigation(w http.ResponseWriter, r *http.Request) {
+	prop, advice, err := s.Svc.ProposeIrrigation(r.Context(), principal(r), chi.URLParam(r, "gardenId"), chi.URLParam(r, "bedId"))
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	if prop == nil {
+		ok(w, map[string]any{"proposal": nil, "rationale": advice.Rationale, "confidence": string(advice.Confidence)})
+		return
+	}
+	created(w, map[string]any{"proposal": toProposal(*prop)})
+}
+
+func (s *Server) listProposals(w http.ResponseWriter, r *http.Request) {
+	limit, err := queryInt(r, "limit")
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	ps, err := s.Svc.ListProposals(r.Context(), principal(r), chi.URLParam(r, "gardenId"), domain.ProposalStatus(r.URL.Query().Get("status")), limit)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	ok(w, mapList(ps, toProposal))
+}
+
+// approveProposal é o approval gate (ADR 0006): só o dono; o comando nasce pela mesma política da rega manual.
+func (s *Server) approveProposal(w http.ResponseWriter, r *http.Request) {
+	cmd, err := s.Svc.ApproveProposal(r.Context(), principal(r), chi.URLParam(r, "gardenId"), chi.URLParam(r, "proposalId"))
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusAccepted, "application/json", toCommand(cmd))
+}
+
+func (s *Server) rejectProposal(w http.ResponseWriter, r *http.Request) {
+	if err := s.Svc.RejectProposal(r.Context(), principal(r), chi.URLParam(r, "gardenId"), chi.URLParam(r, "proposalId")); err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}

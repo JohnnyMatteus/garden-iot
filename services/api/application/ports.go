@@ -93,3 +93,30 @@ type IDGenerator interface{ NewID() string }
 type AutoDecisionStore interface {
 	Recent(ctx context.Context, tenant, gardenID, bedID string, limit int) ([]domain.AutoDecision, error)
 }
+
+// AdvisorInput é o que o assistente recebe: dados do canteiro montados pela própria API (o assistente não consulta
+// nada sozinho nem recebe ferramentas de escrita). Textos vindos de usuários entram truncados e como dado.
+type AdvisorInput struct {
+	GardenID, BedID, BedName, Crop string
+	MoisturePct, AirTempC          *float64
+	BandLowPct, BandHighPct        float64
+	ValveOpen                      bool
+	OpenAlerts                     []string
+	RecentDecisions                []string
+	MaxDurationSeconds             int
+}
+
+// Advisor é a porta do provedor de IA. A resposta não é confiável: a aplicação a valida antes de usar.
+type Advisor interface {
+	Advise(ctx context.Context, in AdvisorInput) (domain.Advice, error)
+}
+
+// ProposalStore guarda as propostas do assistente.
+type ProposalStore interface {
+	Create(ctx context.Context, tenant string, p domain.Proposal) error
+	Get(ctx context.Context, tenant, gardenID, id string) (domain.Proposal, error)
+	List(ctx context.Context, tenant, gardenID string, status domain.ProposalStatus, limit int) ([]domain.Proposal, error)
+	// Transition troca o status só se o atual for "from" (ErrConflict caso contrário), o que impede aprovar duas vezes.
+	Transition(ctx context.Context, tenant, id string, from, to domain.ProposalStatus, by string, at time.Time) error
+	AttachCommand(ctx context.Context, tenant, id, commandID string) error
+}
