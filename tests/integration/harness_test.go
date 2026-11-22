@@ -159,21 +159,30 @@ const (
 	persistHTTP = "127.0.0.1:19103"
 )
 
-// TestMain para a bridge do compose enquanto os testes rodam e a religa no fim.
+// TestMain para a bridge do compose enquanto os testes rodam e a religa no fim. Se não conseguir
+// pará-la (ou confirmar que parou), aborta: com ela ligada os testes passariam pela bridge do compose
+// e nenhum provaria a sessão da bridge do próprio teste.
 func TestMain(m *testing.M) {
 	root, err := filepath.Abs("../..")
 	if err != nil {
 		panic(err)
 	}
-	compose := func(action string) {
-		out, err := exec.Command("docker", "compose", "--project-directory", root, "--profile", "core", action, "bridge").CombinedOutput()
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "aviso: docker compose %s bridge: %v\n%s", action, err, out)
-		}
+	compose := func(args ...string) (string, error) {
+		out, err := exec.Command("docker", append([]string{"compose", "--project-directory", root, "--profile", "core"}, args...)...).CombinedOutput()
+		return string(out), err
 	}
-	compose("stop")
+	if out, err := compose("stop", "bridge"); err != nil {
+		fmt.Fprintf(os.Stderr, "não foi possível parar a bridge do compose: %v\n%s", err, out)
+		os.Exit(1)
+	}
+	if out, err := compose("ps", "--status", "running", "-q", "bridge"); err != nil || strings.TrimSpace(out) != "" {
+		fmt.Fprintf(os.Stderr, "a bridge do compose continua rodando (%v): %q\n", err, out)
+		os.Exit(1)
+	}
 	code := m.Run()
-	compose("start")
+	if out, err := compose("start", "bridge"); err != nil {
+		fmt.Fprintf(os.Stderr, "aviso: religar a bridge do compose falhou: %v\n%s", err, out)
+	}
 	os.Exit(code)
 }
 
@@ -203,6 +212,10 @@ func startPipeline(t *testing.T) pipeline {
 	t.Helper()
 	pki := pkiDir(t)
 	if _, err := os.Stat(filepath.Join(pki, "bridge.pem")); err != nil {
+		// No CI a ausência da PKI é falha do ambiente, não motivo para pular o teste.
+		if os.Getenv("CI") != "" {
+			t.Fatalf("PKI ausente em %s: %v", pki, err)
+		}
 		t.Skipf("PKI ausente em %s (rode make up): %v", pki, err)
 	}
 	persistBin := build(t, "services/bridge", "./cmd/persist")

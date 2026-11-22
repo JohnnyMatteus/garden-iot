@@ -48,8 +48,31 @@ Efeito sobre o PUBACK 0x10: enquanto a sessão da bridge existir, a rota duráve
   - **Janela de escrita.** O PUBACK sai antes de a mensagem estar no RocksDB. Numa parada abrupta do processo (kill -9, falha do host, queda de energia) podem se perder as mensagens ainda no buffer (até 100 ms ou 1000 itens) e, se o WAL não for sincronizado, as que só estavam no cache do sistema operacional. O `terminate` do buffer faz flush, então o desligamento limpo deveria cobrir; não verifiquei que o `docker restart` chega a ele sem SIGKILL (`stop_grace_period: 30s` no compose).
   - **Uma bridge ativa.** Escalar a bridge exige particionar os filtros por client id, não réplicas no mesmo grupo. Segunda bridge com outro client id recebe cópia de tudo (duplicadas descartadas pelo banco, ADR 0011), sem perda.
   - **Prazo de ausência da bridge:** 7 dias (retenção e Session Expiry).
-  - **Firmware:** continua sem ver o reason code do PUBACK (esp-mqtt fixado). Com a sessão durável o 0x10 deixa de ocorrer no reinício do broker, o que cobre o caso, mas o nó ainda apaga o lote do buffer offline ao receber PUBACK sem saber se foi roteado. Não alterei o firmware, que não pude compilar neste ambiente.
+  - **Firmware (corrigido em parte, ver a seção seguinte).** O esp-mqtt fixado não expõe o reason code do PUBACK. A sessão durável **não** cobre o aparelho sozinha: sem enxergar o 0x10, o nó apaga o lote do buffer offline quando o PUBACK de uma publicação original vem com 0x10 (sessão da bridge ainda inexistente ou expirada). O que a opção 1 cobre é o reinício do broker, com a sessão e a rota durável intactas.
 - **Quando passar para a opção 2** (ack fim a fim pela aplicação): bridge com réplicas, ou broker que precise sobreviver à perda do disco.
+
+## Retransmissão com DUP no firmware
+
+Cadeia lida no fonte (esp-mqtt `cac1552e`, `mqtt_client.c`): `mqtt_resend_queued` reenvia com DUP todo QoS 1 em estado TRANSMITTED, por dois caminhos: a cada `message_retransmit_timeout` (padrão 1 s, `MQTT_DEFAULT_RETRANSMIT_TIMEOUT_MS`) e depois de uma reconexão automática (o item continua no outbox). Antes só os itens ainda não transmitidos saem sem DUP. O firmware anterior aceitava qualquer `MQTT_EVENT_PUBLISHED`.
+
+No EMQX v5.8.6, `emqx_persistent_message:needs_persistence/1` devolve `not get_flag(dup, Msg)`, e uma mensagem não persistida cujo tópico só tem rota durável termina em PUBACK 0x10. Mas o caminho normal de publicação limpa o flag antes disso: `emqx_channel` chama `emqx_broker:publish(Msg)` (sem `bypass_hook`), que em `eval_hook_and_publish` executa `run_fold('message.publish', [], emqx_message:clean_dup(Msg))` e só então `do_publish` e `persist_publish`. Por esse caminho, DUP=1 **é** persistido e roteado. O `needs_persistence` só barra DUP em mensagens que entram por `bypass_hook`, o que o canal MQTT não faz. Portanto a perda por DUP aventada na revisão não se confirma no fonte; ela só valeria se esse `clean_dup` não estivesse no caminho, o que o teste `TestDupPublishWithBridgeStoppedIsStillDelivered` verifica no broker real (bridge parada, PUBLISH cru com DUP=1 e packet id novo: espera PUBACK 0x00 e entrega quando a bridge volta). Esse teste só roda no CI.
+
+Mesmo assim o firmware deixou de depender disso, porque retransmitir com DUP também gera duplicata e esconde falha:
+
+- `firmware/components/garden_core/include/mqtt_policy.h`: `message_retransmit_timeout` = 3 × o tempo que o nó espera o PUBACK (30 s contra 10 s) e `disable_auto_reconnect = true`. As opções `.session.message_retransmit_timeout` e `.network.disable_auto_reconnect` existem em `esp_mqtt_client_config_t` (`include/mqtt_client.h` do commit fixado). Com reconexão desligada, o estado WAIT_RECONNECT só sai por `esp_mqtt_client_reconnect`, que o firmware não chama, então o item TRANSMITTED não é reenviado por esse caminho; o outbox é apagado quando o cliente para (`outbox_delete_all_items` no fim da tarefa).
+- `mqtt_link.c` falha a publicação assim que chega `MQTT_EVENT_DISCONNECTED` e o lote continua na fila em flash; o próximo ciclo o publica como publicação nova (at-least-once, deduplicado por sequência).
+- Teste de host `firmware/test/host/test_mqtt_policy.c` fixa a relação (retransmissão > espera do PUBACK, sem reconexão). Ele confere a configuração, não o comportamento do esp-mqtt, e não pude rodar o CMake aqui; compilei e executei a mesma verificação com `cc`. O build do firmware e o comportamento no aparelho continuam sem exercício.
+- Preço: uma queda do Wi-Fi ou do broker no meio do ciclo não é mais retomada dentro dele; o lote espera o próximo ciclo.
+
+O que sobra sem o reason code: PUBACK 0x10 de publicação original (sessão da bridge inexistente ou expirada, ou bridge nunca conectada) ainda apaga o lote; a janela de escrita descrita acima; e qualquer outra causa de 0x10. Resolver isso de vez exige ESP-IDF cujo esp-mqtt exponha `reason_code` ou o ack fim a fim (opção 2).
+
+Publicadores Go: o simulador usa `CleanStartOnInitialConnection: true` e não pede Session Expiry, então não retoma sessão e republica sem DUP (`fleet.publish`); o autopaho só marca `Duplicate` ao retomar sessão existente (`paho/session/state/state.go`, laço de reenvio), o que a API e a irrigação não fazem mais depois da mudança abaixo.
+
+## Escopo da sessão durável e substituição da bridge
+
+- `durable_sessions.enable` é global, mas só vale para sessões com Session Expiry > 0 (`emqx_session:choose_impl_candidates`: com expiry 0 a sessão é `emqx_session_mem`). Nós ESP32 (esp-mqtt sem Session Expiry) e o simulador já eram expiry 0; a API e a irrigação tinham 3600 e passaram a 0, de modo que só a bridge é durável. Retained, assinaturas e comando com Correlation Data e Response Topic seguem pelo caminho normal; `TestNonDurableClientsKeepRetainedAndRequestResponse` (`infra/tests/broker`) confere isso no broker real. Custo: sem fila de mensagens enquanto a API ou a irrigação estão fora do ar, o que o gêmeo digital já trata por expiração.
+- Substituição: a bridge que recebe DISCONNECT 0x8E sai com código 0 e o compose a reinicia só em falha (`restart: on-failure`), então a derrotada não volta para derrubar a outra. Em Kubernetes, `replicas: 1` com `strategy: Recreate`, para não haver duas bridges (Deployment reinicia o container mesmo com código 0, então a garantia ali vem da estratégia, não do código de saída).
+- Harness: o `TestMain` do pacote de integração falha se não conseguir parar a bridge do compose ou confirmar que parou, e a ausência de PKI falha no CI (`CI` definido) em vez de pular.
 
 ## Consequências
 

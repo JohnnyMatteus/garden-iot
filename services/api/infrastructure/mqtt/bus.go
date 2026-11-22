@@ -42,7 +42,9 @@ func Connect(ctx context.Context, cfg Config, h Handler, log *slog.Logger) (*Bus
 	b := &Bus{h: h, log: log, now: time.Now}
 	cm, err := autopaho.NewConnection(ctx, autopaho.ClientConfig{
 		ServerUrls: []*url.URL{u}, TlsCfg: cfg.TLS, KeepAlive: 30,
-		SessionExpiryInterval: 3600,
+		// Sem Session Expiry: sessão em memória. Com durable_sessions.enable no EMQX, qualquer sessão com expiry > 0
+		// viraria durável; só a bridge precisa disso (ADR 0013). A API reassina a cada conexão.
+		SessionExpiryInterval: 0,
 		OnConnectionUp: func(cm *autopaho.ConnectionManager, _ *paho.Connack) {
 			_, err := cm.Subscribe(ctx, &paho.Subscribe{Subscriptions: []paho.SubscribeOptions{
 				{Topic: "horta/+/+/+/" + suffixState, QoS: 1},

@@ -26,6 +26,12 @@ import (
 
 func main() {
 	if err := run(); err != nil {
+		if errors.Is(err, bridgemqtt.ErrSessionTakenOver) {
+			// Código 0 de propósito: com "restart: on-failure" (compose) a bridge derrotada não volta para derrubar a
+			// outra em laço. Em Kubernetes use replicas: 1 com strategy Recreate (ver docs/runbooks).
+			slog.Error("bridge substituída por outra com o mesmo client id; encerrando sem reiniciar", "erro", err)
+			return
+		}
 		slog.Error("bridge encerrou com erro", "erro", err)
 		os.Exit(1)
 	}

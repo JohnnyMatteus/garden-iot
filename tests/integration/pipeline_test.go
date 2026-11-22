@@ -101,6 +101,7 @@ func TestSecondBridgeSameClientIDLosesNothing(t *testing.T) {
 	out, exited := p.bridge.exitedWithin(20 * time.Second)
 	require.True(t, exited, "a bridge que perdeu a sessão devia encerrar; saída:\n%s", out)
 	assert.Contains(t, out, "assumida por outra conexão")
+	assert.NoError(t, p.bridge.err, "a bridge substituída sai com código 0 para o orquestrador não a reiniciar")
 	sim.wait(t)
 
 	eventuallyCount(t, ops, tenant, 3*100*readingsPerBatch, 60*time.Second)

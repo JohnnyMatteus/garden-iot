@@ -171,6 +171,88 @@ func TestOnlyBridgeSubscribesToTelemetry(t *testing.T) {
 	}
 }
 
+// connectReceiving abre uma sessão em memória (sem Session Expiry) que entrega as publicações recebidas ao canal.
+func connectReceiving(ctx context.Context, t *testing.T, certBase string) (*paho.Client, <-chan *paho.Publish) {
+	t.Helper()
+	conn, err := tls.DialWithDialer(&net.Dialer{Timeout: 5 * time.Second}, "tcp", brokerAt, tlsConfig(t, certBase))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := make(chan *paho.Publish, 8)
+	c := paho.NewClient(paho.ClientConfig{Conn: conn, OnPublishReceived: []func(paho.PublishReceived) (bool, error){
+		func(pr paho.PublishReceived) (bool, error) { got <- pr.Packet; return true, nil },
+	}})
+	ack, err := c.Connect(ctx, &paho.Connect{ClientID: fmt.Sprintf("acltest-%d", time.Now().UnixNano()), KeepAlive: 30, CleanStart: true})
+	if err != nil || ack.ReasonCode >= 0x80 {
+		t.Fatalf("conexão com %s: %v %v", certBase, err, ack)
+	}
+	t.Cleanup(func() { _ = c.Disconnect(&paho.Disconnect{ReasonCode: 0}) })
+	return c, got
+}
+
+// expect espera a publicação no tópico dado e ignora as demais (retained de outros nós podem chegar antes).
+func expect(t *testing.T, got <-chan *paho.Publish, topic string) *paho.Publish {
+	t.Helper()
+	deadline := time.After(10 * time.Second)
+	for {
+		select {
+		case p := <-got:
+			if p.Topic == topic {
+				return p
+			}
+		case <-deadline:
+			t.Fatalf("não chegou publicação em %s", topic)
+			return nil
+		}
+	}
+}
+
+// durable_sessions.enable é global no EMQX. API e irrigação conectam sem Session Expiry (sessão em memória,
+// emqx_session:choose_impl_candidates), então retained, assinatura e comando com resposta continuam pelo
+// caminho normal; este teste prova isso no broker real.
+func TestNonDurableClientsKeepRetainedAndRequestResponse(t *testing.T) {
+	ctx := ctxFor(t)
+	const stateTopic = "horta/demo/horta-1/n1/estado"
+	const cmdTopic = "horta/demo/horta-1/n1/cmd"
+	const respTopic = "horta/demo/horta-1/n1/cmd/resposta"
+
+	node, nodeGot := connectReceiving(ctx, t, device("demo", "horta-1", "n1"))
+	if _, err := node.Publish(ctx, &paho.Publish{Topic: stateTopic, QoS: 1, Retain: true, Payload: []byte(`{"valve":"closed"}`)}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = node.Publish(context.Background(), &paho.Publish{Topic: stateTopic, QoS: 1, Retain: true})
+	})
+	if ack, err := node.Subscribe(ctx, &paho.Subscribe{Subscriptions: []paho.SubscribeOptions{{Topic: cmdTopic, QoS: 1}}}); err != nil || ack.Reasons[0] >= 0x80 {
+		t.Fatalf("nó não assinou o cmd: %v %v", err, ack)
+	}
+
+	api, apiGot := connectReceiving(ctx, t, service("api"))
+	if ack, err := api.Subscribe(ctx, &paho.Subscribe{Subscriptions: []paho.SubscribeOptions{
+		{Topic: "horta/+/+/+/estado", QoS: 1}, {Topic: "horta/+/+/+/cmd/resposta", QoS: 1}}}); err != nil || ack.Reasons[0] >= 0x80 || ack.Reasons[1] >= 0x80 {
+		t.Fatalf("api não assinou: %v %v", err, ack)
+	}
+	if p := expect(t, apiGot, stateTopic); !p.Retain {
+		t.Fatalf("retained inesperado: %+v", p)
+	}
+
+	if _, err := api.Publish(ctx, &paho.Publish{Topic: cmdTopic, QoS: 1, Payload: []byte(`{"id":"c1"}`),
+		Properties: &paho.PublishProperties{CorrelationData: []byte("c1"), ResponseTopic: respTopic}}); err != nil {
+		t.Fatal(err)
+	}
+	cmd := expect(t, nodeGot, cmdTopic)
+	if cmd.Properties == nil || string(cmd.Properties.CorrelationData) != "c1" || cmd.Properties.ResponseTopic != respTopic {
+		t.Fatalf("propriedades do comando perdidas: %+v", cmd.Properties)
+	}
+	if _, err := node.Publish(ctx, &paho.Publish{Topic: cmd.Properties.ResponseTopic, QoS: 1, Payload: []byte(`{"accepted":true}`),
+		Properties: &paho.PublishProperties{CorrelationData: cmd.Properties.CorrelationData}}); err != nil {
+		t.Fatal(err)
+	}
+	if p := expect(t, apiGot, respTopic); p.Properties == nil || string(p.Properties.CorrelationData) != "c1" {
+		t.Fatalf("resposta inesperada: %+v", p)
+	}
+}
+
 func TestRevokedCertificateIsRefused(t *testing.T) {
 	provision(t, "demo", "horta-1", "revogado")
 	base := device("demo", "horta-1", "revogado")

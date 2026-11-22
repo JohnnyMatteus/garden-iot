@@ -206,6 +206,9 @@ services:
   # Serviços de aplicação (build a partir da raiz do repositório).
   bridge:
     <<: *hardening
+    # A bridge que perde a sessão MQTT para outra com o mesmo client id sai com código 0; só falha reinicia.
+    # Com "unless-stopped" as duas se derrubariam em laço (ADR 0013).
+    restart: on-failure
     build:
       context: .
       dockerfile: services/bridge/Dockerfile
