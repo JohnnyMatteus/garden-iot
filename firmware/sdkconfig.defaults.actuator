@@ -1,0 +1,2 @@
+# Aplicado sobre sdkconfig.defaults: gera o nó atuador (válvula e bomba) em vez do nó sensor.
+CONFIG_GARDEN_NODE_ACTUATOR=y

@@ -135,6 +135,12 @@ jobs:
         run: |
           . $IDF_PATH/export.sh
           idf.py -D "SDKCONFIG_DEFAULTS=sdkconfig.defaults;sdkconfig.defaults.wokwi" set-target esp32 build
+      - name: Build do nó atuador
+        working-directory: firmware
+        run: |
+          . $IDF_PATH/export.sh
+          idf.py -B build-actuator -D SDKCONFIG=build-actuator/sdkconfig -D "SDKCONFIG_DEFAULTS=sdkconfig.defaults;sdkconfig.defaults.actuator" set-target esp32 build
+          test -f build-actuator/garden-node.bin
       - uses: actions/upload-artifact@v4
         with:
           name: firmware-build
