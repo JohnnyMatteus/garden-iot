@@ -8,27 +8,12 @@ Plataforma IoT de cuidado de plantas e hortas: nós ESP32 medem solo, ar e luz, 
 
 Hortas domésticas e pequenos produtores regam no "olhômetro": água demais ou de menos, rega com vento forte ou com chuva a caminho, praga percebida tarde. Sensores baratos existem, mas os dados raramente viram decisões automáticas e seguras. O garden-iot coleta a telemetria, mede o que a planta precisa (evapotranspiração FAO-56 corrigida pelo sensor de solo), aciona atuadores com confirmação do dispositivo e alerta quando algo foge do esperado.
 
-## Estado atual (marco M1, telemetria simulada)
-
-| Área | Situação |
-| --- | --- |
-| Contrato `telemetria.bruta.v1` (Protobuf, `buf breaking` no CI) | pronto |
-| Ambiente local (Vault, EMQX, Kafka, Schema Registry, TimescaleDB, Grafana) | pronto |
-| PKI de dispositivos, EMQX com mTLS e ACL por nó e por serviço | pronto |
-| Schema TimescaleDB com RLS por tenant, painel Grafana "Telemetria" | pronto |
-| Firmware do nó sensor, `DevicePayloadTranslator` | branch `feat/firmware` |
-| Bridge MQTT para Kafka, simulador de frota | branch `feat/bridge` |
-| API REST e SSE (`services/api`) | em andamento |
-| Irrigação: ET₀ FAO-56, balanço hídrico, regras de segurança, saga da rega, previsão Open-Meteo | `services/irrigation` (profile `irrigation`) |
-| Streams, Cultivo completo, IA | M2, M3 e M5, ver design doc |
-
 ## Interface
 
 Front-end em `web/` (Vue 3, Vuetify 3, TanStack Query, zod), identidade "Cota": a horta como planta baixa, com cada canteiro preenchido pelo nível de umidade, hachura no déficit até a faixa ideal e símbolo de válvula com traço de fluxo na rega em curso. Telas: mapa da horta, detalhe do canteiro, regas e comandos (desejado × reportado) e dispositivos.
 
 - `make api` em um terminal e `make web-dev` em outro (Vite em http://localhost:5173, `/api` vai para a API em :8090). O login pede um token: `make token TENANT=demo ROLE=operator`.
 - No compose, o serviço `web` (profile `core`) serve o build por nginx em http://localhost:8088 e repassa `/api` para `WEB_API_UPSTREAM` (padrão: a API no host).
-- Limite conhecido: o balanço mostrado é o observado (umidade medida e rega aplicada); o balanço FAO-56 depende de o planejador de irrigação persistir o déficit.
 
 ## Arquitetura
 
@@ -42,8 +27,9 @@ flowchart LR
   P --> T[("TimescaleDB<br/>RLS por tenant")]
   T --> G["Grafana"]
   T --> A["API (Go)<br/>REST + SSE + JWT"]
-  K --> A
   A -- "cmd MQTT 5" --> E
+  T --> I["irrigation (Go)<br/>FAO-56 + segurança"]
+  I -- "cmd MQTT 5" --> E
   W["Web"] --> A
 ```
 
@@ -53,19 +39,20 @@ Detalhes e fluxos: [design doc](docs/design-doc.md).
 
 | Diretório | Conteúdo |
 | --- | --- |
-| `firmware/` | ESP-IDF em C, nó sensor e atuador |
-| `services/bridge` | Go, MQTT para Kafka |
+| `firmware/` | ESP-IDF em C, nó sensor |
+| `services/bridge` | Go, MQTT para Kafka (`cmd/bridge`) e Kafka para TimescaleDB (`cmd/persist`) |
 | `services/api` | Go, REST, SSE e comandos |
 | `services/irrigation` | Go, balanço hídrico FAO-56, regras de segurança e saga da rega; roteiros dos núcleos em `docs/roteiros/` |
-| `services/assistant` | LangGraph (depois) |
 | `tools/fleet-sim` | simulador de frota em Go |
 | `contracts/` | Protobuf (`buf`), contrato MQTT e OpenAPI |
 | `infra/` | EMQX, Vault, Kafka, TimescaleDB, Grafana |
-| `web/` | front-end (depois) |
+| `web/` | front-end em Vue 3 |
+| `tests/integration` | teste ponta a ponta do simulador ao banco |
+| `docs/` | design doc, ADRs e roteiros |
 
 ## Como rodar
 
-Requisitos: Docker com Compose v2, Go 1.23, `make`, `openssl`. Para os contratos: `buf` e `protoc-gen-go`.
+Requisitos: Docker com Compose v2, Go 1.26, `make`, `openssl`. Para os contratos: `buf` e `protoc-gen-go`.
 
 ```bash
 cp .env.example .env     # valores de desenvolvimento
@@ -93,22 +80,26 @@ O CI (`.github/workflows/ci.yml`, workflow `CI`) roda um job por área via paths
 
 ## Decisões principais
 
-[ADRs](docs/adr/README.md): MQTT 5 na borda e Kafka no backend (0001), Protobuf com Schema Registry BACKWARD (0002), gêmeo digital (0003), intertravamentos no firmware (0004), FAO-56 corrigida pelo sensor (0005), agente sem acesso a atuadores (0006), ACL por versão de firmware (0007), Wokwi e simulador (0008), identidade no CN e revogação por CRL (0009), RLS por tenant (0010), API como fronteira (0012).
+[ADRs](docs/adr/README.md): MQTT 5 na borda e Kafka no backend (0001), Protobuf com Schema Registry BACKWARD (0002), gêmeo digital (0003), intertravamentos no firmware (0004), FAO-56 corrigida pelo sensor (0005), agente sem acesso a atuadores (0006), ACL por versão de firmware (0007), Wokwi e simulador (0008), identidade no CN e revogação por CRL (0009), RLS por tenant (0010), persistência como segundo binário da bridge (0011), API como fronteira (0012), confirmação de entrega da telemetria (0013).
 
 ## Segurança
 
 mTLS obrigatório (não há listener em texto claro), um certificado por nó, ACL por CN, chave privada gerada fora do Vault, revogação por CRL, RLS por tenant, nada de segredo real no repositório (somente `dev-only-change-me` em exemplos).
 
-## Trade-offs e limitações conhecidas
+## Trade-offs e limitações
 
 - Vault em modo dev (dados em memória): a CA é recriada a cada `make clean`; produção exige Vault com storage e unseal.
-- Revogação vale no próximo refresh da CRL (1 minuto local).
-- Kafka de um broker e sem DLQ no M1; a bridge descarta inválidas com log e métrica.
-- RLS impede a compressão nativa do TimescaleDB; agregados e retenção ficam no M2.
-- A validação em runtime da stack roda no CI, não na máquina de quem desenvolve em máquina limitada.
+- Revogação vale no próximo refresh da CRL (1 minuto no ambiente local).
+- Kafka de um broker, sem réplica.
+- O EMQX guarda a sessão em memória: telemetria aceita e ainda não lida pela bridge se perde se o broker reiniciar (ADR 0013).
+- A RLS impede a compressão nativa do TimescaleDB.
+- O balanço mostrado no front é o observado (umidade medida e rega aplicada), não o déficit FAO-56 calculado pela irrigação.
+- No Wokwi o firmware roda sem TLS, contra um broker público de teste; o mTLS é exercitado pelo simulador de frota.
 
-## Próximos passos
+## Contribuição
 
-M2 streams (agregações, VPD, ET₀, anomalias, DLQ), M3 irrigação e Cultivo, M4 nó atuador e comandos, M5 IA, M6 Kubernetes, OTA assinado, carga e hardware real. Ver [plano de entrega](docs/design-doc.md).
+Tarefas, bugs e decisões em aberto ficam nas [issues](https://github.com/JohnnyMatteus/garden-iot/issues), organizadas por marco.
 
-Licença MIT.
+## Licença
+
+[MIT](LICENSE).
