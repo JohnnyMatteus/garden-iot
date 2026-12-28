@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-Plataforma IoT de cuidado de hortas: edge (ESP32) para MQTT 5 (EMQX) para Kafka para TimescaleDB, mais API Go. Leia `docs/design-doc.md`, `docs/adr/` e `docs/issues/`.
+Plataforma IoT de cuidado de hortas: edge (ESP32) para MQTT 5 (EMQX) para Kafka para TimescaleDB, mais API Go. Leia `docs/design-doc.md` e `docs/adr/`. Tarefas, bugs e decisões em aberto ficam nas issues do GitHub; o README só explica o projeto.
 
 ## Regras
 
