@@ -148,7 +148,7 @@ func TestSecondBridgeWithSameClientIDTakesOverAndFirstStops(t *testing.T) {
 	ctxB, cancelB := context.WithCancel(context.Background())
 	errB := make(chan error, 1)
 	go func() { errB <- b.Run(ctxB) }()
-	t.Cleanup(func() { cancelB(); <-errB })
+	t.Cleanup(func() { cancelB(); _ = <-errB })
 
 	select {
 	case err := <-errA:

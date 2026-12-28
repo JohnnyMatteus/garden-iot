@@ -71,6 +71,8 @@ services:
         condition: service_completed_successfully
     environment:
       EMQX_DASHBOARD__DEFAULT_PASSWORD: ${EMQX_DASHBOARD_PASSWORD:-dev-only-change-me}
+      # Sem isto a imagem usa emqx@<ip do container>, e a sessão durável se perde quando o IP muda.
+      EMQX_NODE__NAME: emqx@127.0.0.1
     ports:
       - "${EMQX_MQTTS_PORT:-8883}:8883"
       - "127.0.0.1:${EMQX_DASHBOARD_PORT:-18083}:18083"

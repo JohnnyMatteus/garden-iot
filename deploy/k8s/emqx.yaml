@@ -30,6 +30,7 @@ spec:
             - {name: dashboard, containerPort: 18083}
           env:
             - {name: EMQX_DASHBOARD__DEFAULT_PASSWORD, valueFrom: {secretKeyRef: {name: emqx, key: dashboard-password}}}
+            - {name: EMQX_NODE__NAME, value: "emqx@127.0.0.1"}
           securityContext:
             allowPrivilegeEscalation: false
             capabilities: {drop: [ALL]}
